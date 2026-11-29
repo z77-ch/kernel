@@ -34,6 +34,8 @@ class Request {
     private bool $statelessRoute = false;
     /** True once Bootstrap found a #[CrossOriginPost] door for this request (CROSS-ORIGIN-POST-001). */
     private bool $crossOriginPost = false;
+    /** True once Bootstrap found a #[Stateless] action for this request (STATELESS-GET-001). */
+    private bool $statelessAction = false;
     /** True when a reserved route (e.g. /media) resolved this request. */
     private bool $reservedRoute = false;
 
@@ -776,13 +778,29 @@ class Request {
     }
 
     /**
-     * True when the matched route is a `stateless` reserved route (e.g. /api)
-     * or a #[CrossOriginPost] door: no session, no locale/navigation logic, no
-     * page cache, JSON errors. Bootstrap::pullUp() branches on this AFTER runParsing().
+     * True when the matched route is a `stateless` reserved route (e.g. /api),
+     * a #[CrossOriginPost] door or a #[Stateless] action: no session, no locale
+     * session, no page cache, JSON errors. Bootstrap::pullUp() branches on this
+     * AFTER runParsing().
      */
     public function isStateless(): bool
     {
-        return $this->statelessRoute || $this->crossOriginPost;
+        return $this->statelessRoute || $this->crossOriginPost || $this->statelessAction;
+    }
+
+    /**
+     * Bootstrap marks the request once the action carries #[Stateless]
+     * (STATELESS-GET-001). One way only.
+     */
+    public function enterStatelessAction(): void
+    {
+        $this->statelessAction = true;
+    }
+
+    /** True on a #[Stateless] action (see enterStatelessAction()). */
+    public function isStatelessAction(): bool
+    {
+        return $this->statelessAction;
     }
 
     /**

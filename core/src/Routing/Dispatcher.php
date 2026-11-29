@@ -60,7 +60,25 @@ class Dispatcher
             } elseif ($this->stateless) {
                 // Stateless route (e.g. /api): no language session, no page
                 // cache, no navigation resolution — guard, action, response.
+                // A #[Stateless] read may render a page or fragment (html()), so it
+                // gets its navigation — without the session's ref memory
+                // (STATELESS-GET-001).
+                if ($request->isStatelessAction()) {
+                    $this->resolveNavigation(refMemory: false);
+                }
+
                 $response = $controller->run();
+
+                // A stateless HTML answer is never stored: no-store unless the action
+                // fixed its own freshness (an ETag fragment), as on the NewPage path.
+                if ($response instanceof HtmlResponse && !$response->hasFixedCacheMode()) {
+                    $response
+                        ->setCacheMode(CacheMode::NoStore)
+                        ->setCacheStatus(PageCacheStatus::Bypass);
+                }
+                if ($request->isHead() && $response instanceof HtmlResponse) {
+                    $response->omitBody();
+                }
 
                 // A cross-origin door: JSON only, and the door's CORS headers on the
                 // answer (CROSS-ORIGIN-POST-001).
@@ -298,13 +316,13 @@ class Dispatcher
             $request->getQueryParameters()
         );
 
-        $via     = $request->getGetParameter('via');
-        $session = DI::getInstance()->get('SessionManager');
-        $memory  = $refMemory ? $session->get(NavigationService::VIA_SESSION_KEY, []) : [];
+        $via = $request->getGetParameter('via');
+        // The session only when its ref memory is wanted: a stateless read
+        // (STATELESS-GET-001) has no SessionManager registered.
+        $session = $refMemory ? DI::getInstance()->get('SessionManager') : null;
+        $memory  = $session?->get(NavigationService::VIA_SESSION_KEY, []) ?? [];
         $memory  = $navigationService->resolveUiCurrent($via !== null ? (int)$via : null, is_array($memory) ? $memory : []);
-        if ($refMemory) {
-            $session->set(NavigationService::VIA_SESSION_KEY, $memory);
-        }
+        $session?->set(NavigationService::VIA_SESSION_KEY, $memory);
     }
 
     private function tryStore(PageCacheDecision $decision, mixed $response): void

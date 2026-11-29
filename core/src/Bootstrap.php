@@ -14,6 +14,8 @@ use Z77\Core\DI,
     Z77\Core\Services\ApiKeyGuard,
     Z77\Core\Services\CrossOriginPostDoor,
     Z77\Core\Services\CrossOriginPostGuard,
+    Z77\Core\Services\StatelessAction,
+    Z77\Core\Services\StatelessGuard,
     Z77\Core\Services\MessageService,
     Z77\Core\Services\HelpService,
     Z77\Core\Services\NavigationService,
@@ -330,21 +332,34 @@ class Bootstrap
         $crossOriginPolicy = CrossOriginPostDoor::policyFor($request, DI::getControllerHandler(), $di->getModuleManager());
         if ($crossOriginPolicy !== null) {
             $request->enterCrossOriginPost();
+        } elseif (!$request->isStateless()
+            && StatelessAction::applies(DI::getControllerHandler(), $di->getModuleManager())
+        ) {
+            // A #[Stateless] read (STATELESS-GET-001), same moment: no session ever.
+            $request->enterStatelessAction();
         }
 
-        // Stateless reserved route (e.g. /api — see Request::isStateless()) or a
-        // cross-origin door: no session, no locale logic, no page cache. The
-        // ApiKeyGuard / CrossOriginPostGuard replaces the AccessGuard; everything
-        // session-bound stays deliberately UNREGISTERED — a stateless code path
-        // resolving SessionManager, MessageService or the page cache is a bug and
-        // must fail fast.
+        // Stateless reserved route (e.g. /api — see Request::isStateless()), a
+        // cross-origin door or a #[Stateless] read: no session, no locale session,
+        // no page cache. The ApiKeyGuard / CrossOriginPostGuard / StatelessGuard
+        // replaces the AccessGuard; everything session-bound stays deliberately
+        // UNREGISTERED — a stateless code path resolving SessionManager,
+        // MessageService or the page cache is a bug and must fail fast.
         if ($request->isStateless()) {
-            $guardKey = $crossOriginPolicy !== null ? 'CrossOriginPostGuard' : 'ApiKeyGuard';
+            $guardKey = match (true) {
+                $crossOriginPolicy !== null      => 'CrossOriginPostGuard',
+                $request->isStatelessAction()    => 'StatelessGuard',
+                default                          => 'ApiKeyGuard',
+            };
 
             if ($crossOriginPolicy !== null) {
                 $route = CrossOriginPostDoor::route($request);
                 $di->set('CrossOriginPostGuard', function() use ($route, $crossOriginPolicy) {
                     return new CrossOriginPostGuard($route, $crossOriginPolicy);
+                }, true);
+            } elseif ($request->isStatelessAction()) {
+                $di->set('StatelessGuard', function() {
+                    return new StatelessGuard();
                 }, true);
             } else {
                 $di->set('ApiKeyGuard', function($c) {

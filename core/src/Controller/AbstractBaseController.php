@@ -180,14 +180,17 @@ abstract class AbstractBaseController
             ? $navigationService->findMetaData($navigation->getId(), $language)
             : null;
         $context['site']              = $this->buildSiteIdentity($language);
-        $context['csrfToken']         = DI::getCsrfService()->getToken();
+        // A #[Stateless] read (STATELESS-GET-001) renders without a session: no token, no
+        // session feedback, no help — the services behind them are not registered there.
+        $stateless                    = DI::getRequest()->isStateless();
+        $context['csrfToken']         = $stateless ? '' : DI::getCsrfService()->getToken();
         $context['clientI18n']        = DI::getTranslator()->clientDictionary($language);
 
         // Consume session feedback only on full page loads; fetch-mode partials
         // (popup HTML) must not eat the buffers intended for the next page render.
         $context['_flashes']  = [];
         $context['_messages'] = [];
-        if (DI::getRequest()->getMode() === RequestMode::Page) {
+        if (!$stateless && DI::getRequest()->getMode() === RequestMode::Page) {
             $context['_flashes']  = $this->messageService->consumeFlashesForPage();
             $context['_messages'] = $this->messageService->consumeMessagesForPage();
             $this->pageFeedback   = ['flashes' => $context['_flashes'], 'messages' => $context['_messages']];
@@ -196,7 +199,7 @@ abstract class AbstractBaseController
         // Help the action attached (ADR-048): HtmlView appends it to `main` — page and fetch
         // mode alike, so a window gets it too; a skeleton reads `helpBlock` for its trigger and
         // `helpInToolbar` for where it stands (top bar, or a list's toolbar — HELP-003).
-        if ($this->help->has()) {
+        if (!$stateless && $this->help->has()) {
             $context['helpBlock']     = $this->help->render();
             $context['helpInToolbar'] = $this->help->inToolbar();
         }
@@ -206,7 +209,7 @@ abstract class AbstractBaseController
         // Fetch-mode partials (popup HTML) deliver in-place feedback through
         // the embedded envelope block — flashes pushed during the action are
         // dispatched by the client-side handler after the popup is mounted.
-        if (DI::getRequest()->getMode() === RequestMode::Fetch) {
+        if (!$stateless && DI::getRequest()->getMode() === RequestMode::Fetch) {
             $response
                 ->setFlashes($this->messageService->consumeFlashesForEnvelope())
                 ->setMessages($this->messageService->consumeMessagesForEnvelope());
@@ -340,6 +343,13 @@ abstract class AbstractBaseController
      */
     protected function fetch(): FetchResponse
     {
+        // Without a session there is no feedback to carry: the same envelope, empty
+        // flashes and messages — byte-identical to a stateful answer that had none
+        // (STATELESS-GET-001; a frozen client on a foreign site reads it).
+        if (DI::getRequest()->isStateless()) {
+            return new FetchResponse();
+        }
+
         return (new FetchResponse())
             ->setFlashes($this->messageService->consumeFlashesForEnvelope())
             ->setMessages($this->messageService->consumeMessagesForEnvelope());

@@ -7,6 +7,7 @@ use Z77\Core\Controller\ControllerHandler,
     Z77\Shared\Attributes\Csrf,
     Z77\Shared\Attributes\HttpMethod,
     Z77\Shared\Attributes\Page,
+    Z77\Shared\Attributes\Stateless,
     Z77\Shared\Security\CrossOriginPolicyInterface
 ;
 
@@ -21,7 +22,8 @@ use Z77\Core\Controller\ControllerHandler,
  * Either key without the other is a config error and THROWS — the door never opens by one of them
  * alone, and an entry for an action that lost its attribute is not silently ignored. The action
  * must also carry exactly #[HttpMethod('POST')] (so OPTIONS stays a 404 and no preflight is ever
- * answered) and neither #[Csrf] nor #[Page] (both contradict the door).
+ * answered), neither #[Csrf] nor #[Page] nor #[Stateless] (all contradict the door), and require
+ * the role `guest`: the door has no AccessGuard, so a protected action would run without a login.
  */
 final class CrossOriginPostDoor
 {
@@ -73,6 +75,12 @@ final class CrossOriginPostDoor
         if ($ref->getAttributes(Csrf::class) !== [] || $ref->getAttributes(Page::class) !== []) {
             throw new \LogicException("{$class}::{$method}(): #[CrossOriginPost] excludes #[Csrf] and #[Page].");
         }
+        if ($ref->getAttributes(Stateless::class) !== []) {
+            throw new \LogicException("{$class}::{$method}(): #[Stateless] and #[CrossOriginPost] exclude each other on one method.");
+        }
+
+        // The door has no AccessGuard: only a public action may be one (owner 2026-11-29).
+        StatelessAction::requireGuest($handler, $modules, '#[CrossOriginPost]');
 
         return $policy;
     }
