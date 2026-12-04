@@ -32,6 +32,7 @@ final class Message
     private array $attachments = [];
     /** @var list<Attachment> inline parts (with a Content-ID), shown by the HTML body */
     private array $embedded = [];
+    private string $listUnsubscribe = '';
 
     public function from(string $address, string $name = ''): self
     {
@@ -64,6 +65,29 @@ final class Message
     public function subject(string $subject): self
     {
         $this->subject = $this->assertHeaderSafe($subject);
+        return $this;
+    }
+
+    /**
+     * The one-click unsubscribe link (RFC 8058, ADR-062 decision 12): {@see MimeMessage} writes
+     * `List-Unsubscribe: <url>` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`. Only an
+     * absolute https URL — the mailbox provider POSTs to it without asking the reader, so a plain
+     * http or relative target is refused, and whitespace, `<`, `>`, CR, LF or NUL would break out
+     * of the angle brackets or the header line (header injection). Which host the URL may name is
+     * the caller's rule (the outbox: the installation's canonical host).
+     *
+     * @throws \InvalidArgumentException not an absolute https URL, or an unsafe character
+     */
+    public function listUnsubscribe(string $url): self
+    {
+        if (preg_match('/[\s<>\x00]/', $url) === 1
+            || filter_var($url, FILTER_VALIDATE_URL) === false
+            || strtolower((string) parse_url($url, PHP_URL_SCHEME)) !== 'https'
+            || (string) parse_url($url, PHP_URL_HOST) === ''
+        ) {
+            throw new \InvalidArgumentException("List-Unsubscribe must be an absolute https URL without whitespace, '<', '>' or control characters: '{$url}'.");
+        }
+        $this->listUnsubscribe = $url;
         return $this;
     }
 
@@ -124,6 +148,8 @@ final class Message
     public function getReplyTo(): string { return $this->replyTo; }
     public function getReplyToName(): string { return $this->replyToName; }
     public function getSubject(): string { return $this->subject; }
+    /** The one-click unsubscribe URL; '' when the mail carries none. */
+    public function getListUnsubscribe(): string { return $this->listUnsubscribe; }
     public function getTextBody(): string { return $this->textBody; }
     public function getHtmlBody(): ?string { return $this->htmlBody; }
     /** @return list<Attachment> */

@@ -198,7 +198,8 @@ final class EmailService
      *      ({@see DocumentMailKinds});
      *   2. within that source the document's `$language` when BOTH its subject and its text are
      *      filled, else German (`de`, always present) — {@see documentMailLanguage()};
-     *   3. every `{name}` replaced by `$values[name]` (a placeholder without a value stays as
+     *   3. every `{name}` replaced by `$values[name]` in one pass ({@see Placeholders}, shared with the
+     *      newsletter; a placeholder without a value stays as
      *      written — visible, not silently dropped); line breaks in a value are flattened in the
      *      subject and the fact line (one line each). A body LINE that holds nothing but
      *      placeholders which all resolved to '' is dropped (2026-10-23, `{anzeigename}` on its
@@ -218,22 +219,7 @@ final class EmailService
         [$subjects, $bodies, $facts] = $this->documentTexts($kind, $kinds);
         $language = self::chooseLanguage($subjects, $bodies, $language);
 
-        $inBody = [];
-        $inLine = [];
-        foreach ($values as $name => $value) {
-            $inBody['{' . $name . '}'] = (string) $value;
-            $inLine['{' . $name . '}'] = trim((string) preg_replace('/\s*[\r\n]+\s*/', ' ', (string) $value));
-        }
-
-        $lines = [];
-        foreach (preg_split('/\r\n|\r|\n/', (string) ($bodies[$language] ?? '')) ?: [] as $line) {
-            $filled = strtr($line, $inBody);
-            $onlyPlaceholders = preg_match('/^\s*(\{[a-z0-9_-]+\}\s*)+$/i', $line) === 1;
-            if ($onlyPlaceholders && trim($filled) === '' && $filled !== $line) {
-                continue;
-            }
-            $lines[] = $filled;
-        }
+        $placeholders = new Placeholders($values);
 
         $factLine = trim((string) ($facts[$language] ?? ''));
         if ($factLine === '') {
@@ -241,20 +227,19 @@ final class EmailService
         }
         $segments = [];
         foreach (explode(' · ', $factLine) as $segment) {
-            $filled = trim(strtr($segment, $inLine));
-            $placeholders = preg_match_all('/\{[a-z0-9_-]+\}/i', $segment, $found);
+            $filled = $placeholders->subject($segment);
             // A segment of placeholders that all came back empty («Termin {termin}» without a date) goes.
-            $resolvedEmpty = $placeholders > 0 && trim(strtr(implode('', $found[0]), $inLine)) === '' && strtr(implode('', $found[0]), $inLine) !== implode('', $found[0]);
-            if ($filled === '' || $resolvedEmpty) {
+            $used = implode('', array_map(static fn(string $name): string => '{' . $name . '}', Placeholders::names($segment)));
+            if ($filled === '' || ($used !== '' && $placeholders->subject($used) === '')) {
                 continue;
             }
             $segments[] = $filled;
         }
 
         return [
-            'subject'  => trim(strtr((string) ($subjects[$language] ?? ''), $inLine)),
+            'subject'  => $placeholders->subject((string) ($subjects[$language] ?? '')),
             'facts'    => implode(' · ', $segments),
-            'body'     => trim(implode("\n", $lines)),
+            'body'     => trim($placeholders->text((string) ($bodies[$language] ?? ''))),
             'language' => $language,
         ];
     }

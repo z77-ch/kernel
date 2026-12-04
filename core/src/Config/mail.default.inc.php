@@ -21,4 +21,8 @@ return [
     'password'    => '',
     'timeout'     => 15,
     'heloHost'    => 'localhost',
+    // The test inbox of a NON-PRODUCTION door (staging host, DEBUG on — Z77\Shared\Mail\MailDoor):
+    // there every outbox mail goes to this address instead; '' = such a door cannot queue outbox
+    // mail at all. Production (the host of canonicalBaseUrl, the CLI) never reads it.
+    'redirectAllTo' => '',
 ];

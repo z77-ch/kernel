@@ -59,6 +59,11 @@ final class MimeMessage
             $headers[] = 'Reply-To: ' . $this->formatAddress($m->getReplyTo(), $m->getReplyToName());
         }
         $headers[] = 'Subject: ' . $this->encodeWord($m->getSubject());
+        if ($m->getListUnsubscribe() !== '') {
+            // RFC 2369 + RFC 8058 one-click: the provider POSTs `List-Unsubscribe=One-Click` to the URL.
+            $headers[] = 'List-Unsubscribe: <' . $m->getListUnsubscribe() . '>';
+            $headers[] = 'List-Unsubscribe-Post: List-Unsubscribe=One-Click';
+        }
         $headers[] = 'Message-ID: <' . bin2hex(random_bytes(16)) . '@' . $this->senderDomain($m) . '>';
         $headers[] = 'MIME-Version: 1.0';
         $headers[] = 'X-Mailer: z77'; // an absent user agent is itself a spam signal (MISSING_XM_UA)

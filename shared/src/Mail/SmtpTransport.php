@@ -43,11 +43,11 @@ final class SmtpTransport implements MailTransport
 
         $socket = $this->connect();
         try {
-            $this->expect($socket, 220);
+            $this->expect($socket, 220, SmtpReplyException::STAGE_GREETING);
             $this->ehlo($socket);
 
             if ($this->encryption === 'tls') {
-                $this->command($socket, 'STARTTLS', 220);
+                $this->command($socket, 'STARTTLS', 220, SmtpReplyException::STAGE_STARTTLS);
                 if (!stream_socket_enable_crypto($socket, true, STREAM_CRYPTO_METHOD_TLS_CLIENT)) {
                     throw new \RuntimeException('SMTP: STARTTLS negotiation failed.');
                 }
@@ -58,14 +58,14 @@ final class SmtpTransport implements MailTransport
                 $this->authLogin($socket);
             }
 
-            $this->command($socket, 'MAIL FROM:<' . $sender . '>', 250);
+            $this->command($socket, 'MAIL FROM:<' . $sender . '>', 250, SmtpReplyException::STAGE_MAIL_FROM);
             foreach ($recipients as $recipient) {
-                $this->command($socket, 'RCPT TO:<' . $recipient . '>', [250, 251]);
+                $this->command($socket, 'RCPT TO:<' . $recipient . '>', [250, 251], SmtpReplyException::STAGE_RCPT_TO);
             }
 
-            $this->command($socket, 'DATA', 354);
+            $this->command($socket, 'DATA', 354, SmtpReplyException::STAGE_DATA);
             fwrite($socket, $this->dotStuff($data) . self::CRLF . '.' . self::CRLF);
-            $this->expect($socket, 250);
+            $this->expect($socket, 250, SmtpReplyException::STAGE_DATA_END);
 
             // Best-effort polite close; ignore the reply.
             @fwrite($socket, 'QUIT' . self::CRLF);
@@ -98,15 +98,15 @@ final class SmtpTransport implements MailTransport
     /** @param resource $socket */
     private function ehlo($socket): void
     {
-        $this->command($socket, 'EHLO ' . $this->heloHost, 250);
+        $this->command($socket, 'EHLO ' . $this->heloHost, 250, SmtpReplyException::STAGE_EHLO);
     }
 
     /** @param resource $socket */
     private function authLogin($socket): void
     {
-        $this->command($socket, 'AUTH LOGIN', 334);
-        $this->command($socket, base64_encode($this->username), 334);
-        $this->command($socket, base64_encode($this->password), 235);
+        $this->command($socket, 'AUTH LOGIN', 334, SmtpReplyException::STAGE_AUTH);
+        $this->command($socket, base64_encode($this->username), 334, SmtpReplyException::STAGE_AUTH);
+        $this->command($socket, base64_encode($this->password), 235, SmtpReplyException::STAGE_AUTH);
     }
 
     /**
@@ -114,20 +114,24 @@ final class SmtpTransport implements MailTransport
      *
      * @param resource $socket
      * @param int|list<int> $expected
+     * @param string $stage a {@see SmtpReplyException} `STAGE_*`
      */
-    private function command($socket, string $command, int|array $expected): void
+    private function command($socket, string $command, int|array $expected, string $stage): void
     {
         fwrite($socket, $command . self::CRLF);
-        $this->expect($socket, $expected);
+        $this->expect($socket, $expected, $stage);
     }
 
     /**
-     * Read a (possibly multi-line) reply and assert its code.
+     * Read a (possibly multi-line) reply and assert its code. An unexpected code throws a
+     * {@see SmtpReplyException} carrying the code and the stage (MAILING-CLASSIFY-001) — a caller
+     * tells a refused recipient from a configuration problem by them, never by the text.
      *
      * @param resource $socket
      * @param int|list<int> $expected
+     * @param string $stage a {@see SmtpReplyException} `STAGE_*`
      */
-    private function expect($socket, int|array $expected): void
+    private function expect($socket, int|array $expected, string $stage): void
     {
         $expected = (array) $expected;
         $line     = '';
@@ -145,8 +149,10 @@ final class SmtpTransport implements MailTransport
 
         $code = (int) substr($line, 0, 3);
         if (!in_array($code, $expected, true)) {
-            throw new \RuntimeException(
-                'SMTP: unexpected reply ' . trim($line) . ' (expected ' . implode('/', $expected) . ').'
+            throw new SmtpReplyException(
+                'SMTP: unexpected reply ' . trim($line) . ' (expected ' . implode('/', $expected) . ').',
+                $code,
+                $stage,
             );
         }
     }
