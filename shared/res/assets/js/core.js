@@ -37,7 +37,8 @@
  *                                 one it opens its answer as a window; ="change" also on a field
  *                                 change (see «windows»)
  *   [data-fetch-region="<name>"]  a part of the page that reloads alone —
- *     a[data-fetch-region-link] / form[data-fetch-region-form] inside it (see «fetch regions»)
+ *     a[data-fetch-region-link] / form[data-fetch-region-form] inside it (see «fetch regions»);
+ *     [data-fetch-region-follow]  it reloads when one of its own fields changes (see «fetch regions»)
  *   input[data-check-all="<form id>"]  a list head's «alle»: ticks every row checkbox of that
  *                                 form; a row's change sets it (see «check all»)
  *   [data-fetch-live="<url>"]     asks <url> at intervals, the answer's commands do the rest;
@@ -1188,6 +1189,15 @@ _Z77.core.fetch = (function () {
  *   [data-fetch-region="<name>"]    the part that is replaced
  *   a[data-fetch-region-link]       inside it: a GET link that reloads only the region
  *   form[data-fetch-region-form]    inside it: a GET form, same (Enter searches)
+ *   [data-fetch-region-follow]      on the region: it FOLLOWS ITS FIELDS — a change of one of its
+ *                                   named fields (not one of a form[data-fetch-region-form], the
+ *                                   list's own search) reloads it from `data-fetch-region-src`
+ *                                   with every such field's current value as a query parameter;
+ *                                   a select / checkbox / radio at once, typing after a pause
+ *                                   (FOLLOW_MS). A GET: the server renders what the values give
+ *                                   and saves nothing — the fields may belong to a save form
+ *                                   elsewhere (`form=`), whose save decides (Rule 7). First user:
+ *                                   the newsletter's tab «Empfänger» (F-22, owner 2026-12-05).
  * The request goes to the link's / form's own URL in fetch mode; the server
  * answers the page's `main` (fetch skeleton), in which the region with the
  * same name is looked up and swapped in. The address bar follows
@@ -1262,7 +1272,55 @@ _Z77.core.region = (function () {
             .finally(release);
     }
 
+    /* «follow»: the region of a field that reloads it — null for any other field. */
+    var FOLLOW_MS = 400;
+    var _followTimer = null;
+    function _followRegion(el) {
+        if (!el || !el.name || el.disabled || typeof el.closest !== 'function') return null;
+        if (/^(submit|button|reset|file)$/.test(el.type)) return null;
+        if (el.form && el.form.hasAttribute('data-fetch-region-form')) return null;   // the list's own search
+        var region = el.closest('[data-fetch-region]');
+        return region && region.hasAttribute('data-fetch-region-follow') ? region : null;
+    }
+
+    function _follow(region) {
+        clearTimeout(_followTimer);
+        _followTimer = null;
+        if (!region.isConnected) return;
+        var name = region.getAttribute('data-fetch-region');
+        var scope = _Z77.core.windows.of(region) || document;
+        var url = new URL(region.getAttribute('data-fetch-region-src') || window.location.href, window.location.href);
+        region.querySelectorAll('[name]').forEach(function (f) {
+            if (_followRegion(f) !== region) return;
+            if ((f.type === 'checkbox' || f.type === 'radio') && !f.checked) return;
+            if (f.tagName === 'SELECT' && f.multiple) {
+                for (var i = 0; i < f.options.length; i++) {
+                    if (f.options[i].selected) url.searchParams.append(f.name, f.options[i].value);
+                }
+                return;
+            }
+            url.searchParams.append(f.name, f.value);
+        });
+        _load(region, url.toString()).then(function () {
+            // The fields were swapped: their form counts its unsaved changes again («dirty forms»).
+            var fresh = scope.querySelector('[data-fetch-region="' + name + '"]');
+            var field = fresh ? fresh.querySelector('[name]') : null;
+            if (field && field.form) field.form.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+    }
+
     function bind() {
+        document.addEventListener('change', function (e) {
+            var region = _followRegion(e.target);
+            if (region) _follow(region);
+        });
+        document.addEventListener('input', function (e) {
+            var el = e.target;
+            var region = _followRegion(el);
+            if (!region || el.tagName === 'SELECT' || el.type === 'checkbox' || el.type === 'radio') return;
+            clearTimeout(_followTimer);
+            _followTimer = setTimeout(function () { _follow(region); }, FOLLOW_MS);
+        });
         document.addEventListener('click', function (e) {
             var link = e.target.closest('a[data-fetch-region-link]');
             if (!link || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
