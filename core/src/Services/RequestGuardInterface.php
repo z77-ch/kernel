@@ -12,6 +12,8 @@ use Z77\Core\Http\Response\ResponseInterface;
  *   - stateless routes (`stateless` reserved routes, e.g. /api) → ApiKeyGuard
  *   - a #[CrossOriginPost] door named in `crossOriginPosts` → CrossOriginPostGuard
  *     (stateless as well, CROSS-ORIGIN-POST-001)
+ *   - a #[CapabilityPost] action → CapabilityPostGuard (GET / HEAD / POST, one token
+ *     slug, a form body; security.md «capability POST»)
  *   - a #[Stateless] read → StatelessGuard (GET / HEAD only, STATELESS-GET-001)
  *
  * Return null to allow the request, or a ready-to-send response (401 envelope,

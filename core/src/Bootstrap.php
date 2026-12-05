@@ -12,6 +12,8 @@ use Z77\Core\DI,
     Z77\Core\Routing\Dispatcher,
     Z77\Core\Services\AccessGuard,
     Z77\Core\Services\ApiKeyGuard,
+    Z77\Core\Services\CapabilityPostAction,
+    Z77\Core\Services\CapabilityPostGuard,
     Z77\Core\Services\CrossOriginPostDoor,
     Z77\Core\Services\CrossOriginPostGuard,
     Z77\Core\Services\StatelessAction,
@@ -327,11 +329,19 @@ class Bootstrap
             ExceptionHandler::handle($e);
         }
 
+        // A #[CapabilityPost] action (security.md «capability POST») — read FIRST: a wrong
+        // declaration (on a class, beside #[CrossOriginPost] …) throws before the door looks.
+        $capabilityPost = CapabilityPostAction::applies(DI::getControllerHandler(), $di->getModuleManager());
+
         // A #[CrossOriginPost] door (CROSS-ORIGIN-POST-001) — decided here, after the route
         // is locked and BEFORE any session service is registered: the door never starts one.
         $crossOriginPolicy = CrossOriginPostDoor::policyFor($request, DI::getControllerHandler(), $di->getModuleManager());
         if ($crossOriginPolicy !== null) {
             $request->enterCrossOriginPost();
+        } elseif (!$request->isStateless() && $capabilityPost) {
+            // Same moment, same session-free branch — and the cookies are dropped here,
+            // before the action could read one (Request::enterCapabilityPost()).
+            $request->enterCapabilityPost();
         } elseif (!$request->isStateless()
             && StatelessAction::applies(DI::getControllerHandler(), $di->getModuleManager())
         ) {
@@ -340,14 +350,16 @@ class Bootstrap
         }
 
         // Stateless reserved route (e.g. /api — see Request::isStateless()), a
-        // cross-origin door or a #[Stateless] read: no session, no locale session,
-        // no page cache. The ApiKeyGuard / CrossOriginPostGuard / StatelessGuard
-        // replaces the AccessGuard; everything session-bound stays deliberately
+        // cross-origin door, a #[CapabilityPost] action or a #[Stateless] read: no
+        // session, no locale session, no page cache. The ApiKeyGuard /
+        // CrossOriginPostGuard / CapabilityPostGuard / StatelessGuard replaces the
+        // AccessGuard; everything session-bound stays deliberately
         // UNREGISTERED — a stateless code path resolving SessionManager,
         // MessageService or the page cache is a bug and must fail fast.
         if ($request->isStateless()) {
             $guardKey = match (true) {
                 $crossOriginPolicy !== null      => 'CrossOriginPostGuard',
+                $request->isCapabilityPost()     => 'CapabilityPostGuard',
                 $request->isStatelessAction()    => 'StatelessGuard',
                 default                          => 'ApiKeyGuard',
             };
@@ -356,6 +368,10 @@ class Bootstrap
                 $route = CrossOriginPostDoor::route($request);
                 $di->set('CrossOriginPostGuard', function() use ($route, $crossOriginPolicy) {
                     return new CrossOriginPostGuard($route, $crossOriginPolicy);
+                }, true);
+            } elseif ($request->isCapabilityPost()) {
+                $di->set('CapabilityPostGuard', function() {
+                    return new CapabilityPostGuard();
                 }, true);
             } elseif ($request->isStatelessAction()) {
                 $di->set('StatelessGuard', function() {

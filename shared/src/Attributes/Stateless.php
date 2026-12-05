@@ -16,9 +16,10 @@ namespace Z77\Shared\Attributes;
  * token, no flashes / messages, no help, no front-end overlay). An action that reaches for a
  * session service itself fails fast — those services are not registered.
  *
- * A class marked `#[Stateless]` may hold a `#[CrossOriginPost]` method: that method takes the
- * door's branch. On the SAME method `#[Stateless]` excludes `#[Csrf]`, `#[CrossOriginPost]` and an
- * `#[HttpMethod]` that allows a write.
+ * A class marked `#[Stateless]` may hold a `#[CrossOriginPost]` method (the door's branch) or a
+ * `#[CapabilityPost]` method (its own branch, which also takes a POST). On the SAME method
+ * `#[Stateless]` excludes `#[Csrf]`, `#[CrossOriginPost]`, `#[CapabilityPost]` and an `#[HttpMethod]`
+ * that allows a write.
  */
 #[\Attribute(\Attribute::TARGET_METHOD | \Attribute::TARGET_CLASS)]
 final class Stateless

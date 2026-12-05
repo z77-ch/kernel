@@ -36,6 +36,8 @@ class Request {
     private bool $crossOriginPost = false;
     /** True once Bootstrap found a #[Stateless] action for this request (STATELESS-GET-001). */
     private bool $statelessAction = false;
+    /** True once Bootstrap found a #[CapabilityPost] action for this request (security.md «capability POST»). */
+    private bool $capabilityPost = false;
     /** True when a reserved route (e.g. /media) resolved this request. */
     private bool $reservedRoute = false;
 
@@ -779,13 +781,39 @@ class Request {
 
     /**
      * True when the matched route is a `stateless` reserved route (e.g. /api),
-     * a #[CrossOriginPost] door or a #[Stateless] action: no session, no locale
-     * session, no page cache, JSON errors. Bootstrap::pullUp() branches on this
-     * AFTER runParsing().
+     * a #[CrossOriginPost] door, a #[Stateless] action or a #[CapabilityPost]
+     * action: no session, no locale session, no page cache, JSON errors.
+     * Bootstrap::pullUp() branches on this AFTER runParsing().
      */
     public function isStateless(): bool
     {
-        return $this->statelessRoute || $this->crossOriginPost || $this->statelessAction;
+        return $this->statelessRoute || $this->crossOriginPost || $this->statelessAction || $this->capabilityPost;
+    }
+
+    /**
+     * Bootstrap marks the request once the action carries #[CapabilityPost]
+     * (security.md «capability POST»). One way only.
+     *
+     * The request's cookies are DROPPED here, before the action runs: its only
+     * authority is the token in its path, so no cookie may be readable — not
+     * through getCookie(), not through `$_COOKIE` (DeviceCookie reads it), not
+     * through the raw header, not through `$_REQUEST` (which may hold cookies,
+     * depending on `request_order`). `getenv('HTTP_COOKIE')` / getallheaders()
+     * still see the raw header under some SAPIs — no framework code reads those.
+     */
+    public function enterCapabilityPost(): void
+    {
+        $this->capabilityPost = true;
+
+        $_COOKIE = [];
+        unset($_SERVER['HTTP_COOKIE'], $_ENV['HTTP_COOKIE']);
+        $_REQUEST = array_replace($_GET, $_POST);
+    }
+
+    /** True on a #[CapabilityPost] action (see enterCapabilityPost()). */
+    public function isCapabilityPost(): bool
+    {
+        return $this->capabilityPost;
     }
 
     /**

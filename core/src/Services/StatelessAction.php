@@ -3,6 +3,7 @@ namespace Z77\Core\Services;
 
 use Z77\Core\Config\AuthRole,
     Z77\Core\Controller\ControllerHandler,
+    Z77\Shared\Attributes\CapabilityPost,
     Z77\Shared\Attributes\CrossOriginPost,
     Z77\Shared\Attributes\Csrf,
     Z77\Shared\Attributes\HttpMethod,
@@ -24,7 +25,8 @@ final class StatelessAction
 {
     /**
      * True when the current action runs stateless: the method or its class carries #[Stateless]
-     * and the method is not a #[CrossOriginPost] door (the door has its own branch).
+     * and the method is neither a #[CrossOriginPost] door nor a #[CapabilityPost] action (each has
+     * its own branch — {@see CapabilityPostAction}).
      *
      * @throws \LogicException on a combination the mark excludes, or a role other than guest
      */
@@ -42,6 +44,12 @@ final class StatelessAction
         }
 
         if ($ref !== null) {
+            if ($ref->getAttributes(CapabilityPost::class) !== []) {
+                if ($onMethod) {
+                    throw new \LogicException("{$class}::{$method}(): #[Stateless] and #[CapabilityPost] exclude each other on one method.");
+                }
+                return false;   // a capability POST inside a stateless class takes its own branch
+            }
             $isDoor = $ref->getAttributes(CrossOriginPost::class) !== [];
             if ($onMethod && $isDoor) {
                 throw new \LogicException("{$class}::{$method}(): #[Stateless] and #[CrossOriginPost] exclude each other on one method.");

@@ -15,6 +15,7 @@ use Z77\Core\Config\AuthRole,
     Z77\Core\Http\Response\PageCacheStatus,
     Z77\Core\Http\Response\ResponseInterface,
     Z77\Core\Libraries\CacheManager,
+    Z77\Core\Services\CapabilityPostGuard,
     Z77\Core\Services\CrossOriginPostGuard,
     Z77\Core\Services\NavigationService,
     Z77\Core\Services\RequestGuardInterface,
@@ -62,8 +63,8 @@ class Dispatcher
                 // cache, no navigation resolution — guard, action, response.
                 // A #[Stateless] read may render a page or fragment (html()), so it
                 // gets its navigation — without the session's ref memory
-                // (STATELESS-GET-001).
-                if ($request->isStatelessAction()) {
+                // (STATELESS-GET-001); so may a #[CapabilityPost] action.
+                if ($request->isStatelessAction() || $request->isCapabilityPost()) {
                     $this->resolveNavigation(refMemory: false);
                 }
 
@@ -83,6 +84,11 @@ class Dispatcher
                 // A cross-origin door: JSON only, and the door's CORS headers on the
                 // answer (CROSS-ORIGIN-POST-001).
                 if ($this->guard instanceof CrossOriginPostGuard) {
+                    $response = $this->guard->finish($response);
+                }
+                // A #[CapabilityPost] action: its redirect is not stored either (its URL
+                // carries a token).
+                if ($this->guard instanceof CapabilityPostGuard) {
                     $response = $this->guard->finish($response);
                 }
 

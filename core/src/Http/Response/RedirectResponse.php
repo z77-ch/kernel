@@ -17,14 +17,29 @@ namespace Z77\Core\Http\Response;
  */
 class RedirectResponse implements ResponseInterface
 {
+    private bool $noStore = false;
+
     public function __construct(
         private string $url,
         private int $status = 302
     ) {}
 
+    /**
+     * `Cache-Control: no-store` on the redirect — set by the kernel on a session-free branch whose
+     * URL carries a token (CapabilityPostGuard::finish()): neither a browser nor a proxy keeps it.
+     */
+    public function noStore(): self
+    {
+        $this->noStore = true;
+        return $this;
+    }
+
     public function send(): void
     {
         http_response_code($this->status);
         header('Location: ' . $this->url);
+        if ($this->noStore) {
+            header('Cache-Control: no-store');
+        }
     }
 }
