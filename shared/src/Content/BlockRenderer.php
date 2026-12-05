@@ -21,10 +21,13 @@ interface BlockRenderer
      *
      * Each descriptor is an array:
      *   - key     (string)        the block field this input reads/writes
-     *   - kind    (string)        one of: text | textarea | select | url | bool | document | list
-     *                             (document = a DMS document id, shape-checked only)
+     *   - kind    (string)        one of: text | textarea | select | multiselect | date | url | bool
+     *                             | document | list
+     *                             (document = a DMS document id, shape-checked only; date = `Y-m-d`;
+     *                             multiselect = a list of option keys)
      *   - label   (string)        field label (German)
-     *   - options (array)         value=>label map — REQUIRED for kind 'select'
+     *   - options (array)         value=>label map — REQUIRED for kinds 'select' and 'multiselect';
+     *                             a stored value outside it is refused on save
      *   - item    (string|array)  REQUIRED for kind 'list':
      *                               a kind string (e.g. 'text') → list of scalars, OR
      *                               a list of descriptors → list of objects (repeater)

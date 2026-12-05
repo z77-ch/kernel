@@ -4,8 +4,11 @@ namespace Z77\Shared\Content;
 
 /**
  * Checks one block's values against its type's field schema (ADR-044):
- * `required`, `maxLength` (scalars), `min` / `max` (lists, also per object-list
- * row field), the URL scheme of `kind: url` fields, and the SHAPE of
+ * `required`, `maxLength` (scalars), `min` / `max` (lists and multiselects, also
+ * per object-list row field), the URL scheme of `kind: url` fields, a `select`
+ * value and every `multiselect` value against the field's `options` (keys,
+ * compared as strings), a `date` as a real calendar day `Y-m-d` (ADR-062
+ * addendum 2026-12-04, point 3), and the SHAPE of
  * `kind: document` fields (a positive integer id — whether that document exists
  * and is public is the renderer's and the picker's business: `shared` knows
  * nothing of the DMS). With a {@see DocumentReferences} (the asset store's answer,
@@ -14,10 +17,14 @@ namespace Z77\Shared\Content;
  *
  * Returns messages, it does not throw: the caller (ContentValidator) reports them
  * as form errors. Messages are German — they are shown in the backend editor.
+ *
+ * {@see normalize()} is the other half: the values of a checked row in the types
+ * the schema stores them as (newsletter source parameters, ADR-062 addendum point 4).
  */
 final class BlockSchemaValidator
 {
     private const NOT_A_DOCUMENT = 'ist keine gültige Dokument-Nummer.';
+    private const NOT_AN_OPTION  = 'ist keine gültige Auswahl.';
 
     /** @var array<int, true> */
     private array $known;
@@ -66,11 +73,20 @@ final class BlockSchemaValidator
         if ($kind === 'list') {
             return $this->listErrors($field, $value);
         }
-        if ($kind === 'bool' || $kind === 'select') {
+        if ($kind === 'bool') {
             return [];
         }
         if ($kind === 'document') {
             return $this->documentErrors($field, $value);
+        }
+        if ($kind === 'select') {
+            return self::selectErrors($field, $value);
+        }
+        if ($kind === 'multiselect') {
+            return self::multiselectErrors($field, $value);
+        }
+        if ($kind === 'date') {
+            return self::dateErrors($field, $value);
         }
 
         $text = is_scalar($value) ? trim((string)$value) : '';
@@ -139,6 +155,150 @@ final class BlockSchemaValidator
         }
 
         return $out;
+    }
+
+    /**
+     * `select`: empty (`''`, no value) unless `required`; else one of the `options` keys.
+     *
+     * @return list<string>
+     */
+    private static function selectErrors(array $field, mixed $value): array
+    {
+        if ($value === null || $value === '') {
+            return !empty($field['required']) ? ['darf nicht leer sein.'] : [];
+        }
+
+        return self::isOption($field, $value) ? [] : [self::NOT_AN_OPTION];
+    }
+
+    /**
+     * `multiselect`: a list of `options` keys, each at most once; `required` = at least
+     * one, `min` / `max` bound the count like a list's.
+     *
+     * @return list<string>
+     */
+    private static function multiselectErrors(array $field, mixed $value): array
+    {
+        $value ??= [];
+        if (!is_array($value) || !array_is_list($value)) {
+            return [self::NOT_AN_OPTION];
+        }
+
+        $count = count($value);
+        $min   = (int)($field['min'] ?? 0);
+        $max   = (int)($field['max'] ?? 0);
+        $out   = [];
+        if ($count === 0 && !empty($field['required'])) {
+            $out[] = 'darf nicht leer sein.';
+        } elseif ($count < $min) {
+            $out[] = 'braucht mindestens ' . $min . ' Einträge.';
+        }
+        if ($max > 0 && $count > $max) {
+            $out[] = 'erlaubt höchstens ' . $max . ' Einträge.';
+        }
+        foreach ($value as $one) {
+            if (!self::isOption($field, $one)) {
+                $out[] = 'enthält eine ungültige Auswahl.';
+
+                return $out;
+            }
+        }
+        if (count(array_unique(array_map('strval', $value))) !== $count) {
+            $out[] = 'enthält eine Auswahl doppelt.';
+        }
+
+        return $out;
+    }
+
+    /**
+     * `date`: empty unless `required`; else exactly `Y-m-d` and a day the calendar has.
+     *
+     * @return list<string>
+     */
+    private static function dateErrors(array $field, mixed $value): array
+    {
+        if ($value === null || (is_string($value) && trim($value) === '')) {
+            return !empty($field['required']) ? ['darf nicht leer sein.'] : [];
+        }
+        if (!is_string($value) || preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $value, $m) !== 1
+            || !checkdate((int)$m[2], (int)$m[3], (int)$m[1])) {
+            return ['ist kein gültiges Datum (JJJJ-MM-TT).'];
+        }
+
+        return [];
+    }
+
+    /** A value is an option when it is a key of `options` — string or int, compared as a string. */
+    private static function isOption(array $field, mixed $value): bool
+    {
+        $options = is_array($field['options'] ?? null) ? $field['options'] : [];
+
+        return (is_string($value) || is_int($value)) && array_key_exists((string)$value, $options);
+    }
+
+    /**
+     * The values of $data in the types the schema stores them as (ADR-062 addendum 2026-12-04,
+     * point 4 — a newsletter source receives its parameters this way):
+     *
+     *   text / textarea / url / select / date (and any other kind) → string, `''` when empty
+     *   bool → bool · document → int|null ({@see documentId()}) · multiselect → list<string>
+     *   list → list: object rows normalised against `item`, scalar items as strings
+     *          (`item: document` → ids); a row of the wrong shape is dropped
+     *
+     * A key missing in $data (or `null`) gets the field's `default`, normalised the same way,
+     * else the kind's empty value. Returns the schema's keys only, in schema order. It converts,
+     * it does not judge — {@see errors()} first; an option outside `options` passes through.
+     *
+     * @param list<array<string, mixed>> $schema field descriptors
+     * @param array<string, mixed>       $data   the stored row
+     * @return array<string, mixed>
+     */
+    public static function normalize(array $schema, array $data): array
+    {
+        $out = [];
+        foreach ($schema as $field) {
+            $key = (string)($field['key'] ?? '');
+            if ($key !== '') {
+                $out[$key] = self::normalizeValue($field, $data[$key] ?? ($field['default'] ?? null));
+            }
+        }
+
+        return $out;
+    }
+
+    private static function normalizeValue(array $field, mixed $value): mixed
+    {
+        switch ((string)($field['kind'] ?? 'text')) {
+            case 'bool':
+                return is_bool($value) ? $value : is_scalar($value) && filter_var($value, FILTER_VALIDATE_BOOLEAN);
+            case 'document':
+                return self::documentId($value);
+            case 'multiselect':
+                return is_array($value) ? array_map('strval', array_values(array_filter($value, 'is_scalar'))) : [];
+            case 'list':
+                if (!is_array($value)) {
+                    return [];
+                }
+                $item = $field['item'] ?? 'text';
+                $rows = [];
+                foreach ($value as $row) {
+                    if (is_array($item)) {
+                        if (is_array($row)) {
+                            $rows[] = self::normalize($item, $row);
+                        }
+                    } elseif ($item === 'document') {
+                        if (($id = self::documentId($row)) !== null) {
+                            $rows[] = $id;
+                        }
+                    } elseif (is_scalar($row)) {
+                        $rows[] = (string)$row;
+                    }
+                }
+
+                return $rows;
+            default:
+                return is_scalar($value) ? (string)$value : '';
+        }
     }
 
     /**

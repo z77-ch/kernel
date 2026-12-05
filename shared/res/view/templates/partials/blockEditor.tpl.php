@@ -28,7 +28,8 @@
  * stayed byte-identical (tests/content-editor-template.php).
  *
  * @var array<string, list<array<string,mixed>>> $schemas  type => field descriptors (ADR-011: key,
- *                                kind text|textarea|url|select|bool|document|list, label, options,
+ *                                kind text|textarea|url|select|multiselect|date|bool|document|list,
+ *                                label, options,
  *                                item, default, min, max, inline, links, accept, public, required).
  *                                A block whose type has none is kept verbatim (unknown)
  * @var array<string,string>|null $types    the add bar's choice, type => label, in that order
@@ -100,9 +101,9 @@ $ceDocument = function (array $f, mixed $value, string $bfAttr) use ($documents,
     ], 'Z77\\Module\\Dms');
 };
 
-// One scalar input (text | textarea | url | select | bool | document). $bfAttr is the
-// data-attribute the editor JS reads ('data-bf' for top-level, 'data-bf-sub'
-// inside an object list row). Sub-fields are always read as plain strings.
+// One scalar input (text | textarea | url | select | multiselect | date | bool | document).
+// $bfAttr is the data-attribute the editor JS reads ('data-bf' for top-level, 'data-bf-sub'
+// inside an object list row). Sub-fields are read as plain strings, a multiselect as a list.
 $ceInput = function (array $f, mixed $value, string $bfAttr) use ($ceHint, $ceDocument, $documents): string {
     $key   = (string)($f['key'] ?? '');
     $kind  = (string)($f['kind'] ?? 'text');
@@ -125,6 +126,25 @@ $ceInput = function (array $f, mixed $value, string $bfAttr) use ($ceHint, $ceDo
         }
         return '<label class="ce-field"><span class="ce-field__label">' . e($label) . '</span>'
             . '<select ' . $bf . '>' . $opts . '</select></label>';
+    }
+    if ($kind === 'multiselect') {
+        // Many of the options → one `.be-choice` checkbox each (css-backend.md: the selection
+        // control). The group carries data-bf / data-bk; editor.js posts the ticked values as a
+        // list, in option order. The boxes carry no name and no data-bf of their own.
+        $chosen = is_array($value) ? array_map('strval', array_filter($value, 'is_scalar')) : [];
+        $boxes  = '';
+        foreach ((array)($f['options'] ?? []) as $optVal => $optLabel) {
+            $on     = in_array((string)$optVal, $chosen, true) ? ' checked' : '';
+            $boxes .= '<label class="be-choice"><input type="checkbox" class="be-choice__input" value="' . e((string)$optVal) . '"' . $on . '>'
+                . '<span class="be-choice__label">' . e((string)$optLabel) . '</span></label>';
+        }
+        return '<div class="ce-field" ' . $bf . ' role="group" aria-label="' . e($label) . '"><span class="ce-field__label">' . e($label) . '</span>'
+            . '<div class="be-form__tag-grid">' . $boxes . '</div></div>';
+    }
+    if ($kind === 'date') {
+        // The browser's date picker posts `Y-m-d` ('' when cleared); the server checks the day.
+        return '<label class="ce-field"><span class="ce-field__label">' . e($label) . '</span>'
+            . '<input type="date" ' . $bf . ' value="' . e(is_scalar($value) ? (string)$value : '') . '"></label>';
     }
     if ($kind === 'bool') {
         $checked = $value ? ' checked' : '';
