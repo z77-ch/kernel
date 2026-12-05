@@ -36,14 +36,30 @@ final class FileTransport implements MailTransport
 
         // Sortable by name, and the recipient readable without opening it —
         // an outbox is scanned far more often than it is read.
-        $name = date('Ymd-His')
+        $stem = date('Ymd-His')
             . '-' . substr((string) hrtime(true), -4)
-            . '-' . $this->slug($recipients[0] ?? $sender)
-            . '.eml';
+            . '-' . $this->slug($recipients[0] ?? $sender);
 
-        if (@file_put_contents($this->directory . '/' . $name, $data) === false) {
-            throw new \RuntimeException("Mail outbox is not writable: {$this->directory}");
+        // Never overwrite: the clock digits are coarse on Windows (they end in 00), so two mails
+        // of the same second to the same address could share a name. 'x' creates the file or
+        // fails when it exists — then the next number (MAIL-FILE-NAME-001).
+        for ($n = 0; $n < 1000; $n++) {
+            $path   = $this->directory . '/' . $stem . ($n === 0 ? '' : '-' . $n) . '.eml';
+            $handle = @fopen($path, 'x');
+            if ($handle !== false) {
+                $written = fwrite($handle, $data);
+                fclose($handle);
+                if ($written === strlen($data)) {
+                    return;
+                }
+                break;
+            }
+            if (!file_exists($path)) {
+                break;
+            }
         }
+
+        throw new \RuntimeException("Mail outbox is not writable: {$this->directory}");
     }
 
     /** Address → file-name-safe fragment; the full address stays in the headers. */
