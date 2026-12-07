@@ -6,6 +6,7 @@
  *   [data-z77-popup]              <dialog> root for the popup channel
  *   [data-z77-popup-body]         injection target inside the popup
  *   [data-popup-close]            any clickable closes the popup
+ *   [data-popup-help]             the popup's «?» — shown only when a help applies to its fields (see «help»)
  *   [data-z77-field-wrapper]      wrapper holding a labelled <input>/<select>
  *   [data-z77-field-error]        error-message slot (auto-created if absent)
  *   [data-fetch-get]              generic GET trigger
@@ -213,6 +214,11 @@ _Z77.core.popup = (function () {
         if (typeof root.showModal === 'function') {
             if (!root.open) root.showModal();
         }
+        // The help above the dialog (ui-patterns U2): an open help moves into it, and the «?» in
+        // its corner shows only where a help applies to fields (a plain question has none).
+        _Z77.core.help.follow();
+        var helpBtn = root.querySelector('[data-popup-help]');
+        if (helpBtn) helpBtn.hidden = !_Z77.core.help.appliesTo(body);
     }
 
     function close() {
@@ -1922,7 +1928,8 @@ _Z77.core.windows = (function () {
         });
     }
 
-    return { open: open, openNode: openNode, load: load, reload: reload, formUrl: formUrl, fill: fill, close: close, front: front, byId: byId, of: of, scope: scope, all: all, bind: bind };
+    // `topHost`: the help places itself where a window would open (ui-patterns U2, 2026-12-07).
+    return { open: open, openNode: openNode, load: load, reload: reload, formUrl: formUrl, fill: fill, close: close, front: front, byId: byId, of: of, scope: scope, all: all, bind: bind, topHost: _topHost };
 })();
 
 /* ── help (ADR-048) ────────────────────────────────────────────────────────
@@ -1951,6 +1958,21 @@ _Z77.core.windows = (function () {
  *                               not the control's `name` (default: `name` without `[…]`, so
  *                               `debit[]` → `debit`).
  *   F1 in a form control        opens the same help (preventDefault only when there is help).
+ *   [data-popup-help]           the «?» in the shared popup's corner (a `[data-help-open]`, the
+ *                               backend skeleton; the bare skeleton has none — nothing here needs
+ *                               it): `popup.show()` hides it unless a help applies to the popup
+ *                               AND its content holds a field (`appliesTo()`) — a field-less
+ *                               confirm shows no «?» (ui-patterns U2, owner 2026-12-07).
+ *
+ * WHERE the help stands (ui-patterns U2, owner 2026-12-07): where a window would open
+ * (`windows.topHost()`, WIN-002) — inside the open MODAL <dialog>, else in <body>. In <body> it
+ * lay under a modal dialog (top layer) and its backdrop: dimmed, covered, not clickable. Inside
+ * the dialog it is above the dialog's content and usable. The dialog's own help comes first
+ * (`_templateIn(null)` looks into the top dialog before the page — the 2FA dialog); when the
+ * dialog closes, the help goes back to <body> and stays open (closing a form does not close its
+ * help). `follow()` moves an open help into a dialog that opened after it (the shared popup
+ * calls it); a member page's own dialog gets it only at the next F1 / «?».
+ *
  *   Inside the help window (built here):
  *   [data-help-full]            toggles full screen (`is-full`, aria-pressed follows)
  *   [data-help-close]           closes the help window
@@ -1995,9 +2017,29 @@ _Z77.core.help = (function () {
         body.className = 'z77-help__body';
         _win.appendChild(head);
         _win.appendChild(body);
-        document.body.appendChild(_win);
         _drag(head);
-        return _win;
+        return _win;   // not in the document yet — `_place()` puts it where it is read
+    }
+
+    /* Puts the help window into the top host (the open modal dialog, else <body>) — see the
+     * header. Moving a node resets its scroll: the position in the text is carried over. A
+     * dialog host gets ONE `close` listener (a flag on the element, as the windows layer does)
+     * that hands the still open help to the next host. */
+    function _place() {
+        if (!_win) return;
+        var host = _Z77.core.windows.topHost();
+        if (_win.parentNode !== host) {
+            var body = _win.querySelector('.z77-help__body');
+            var top  = body.scrollTop;
+            host.appendChild(_win);
+            body.scrollTop = top;
+        }
+        if (host.tagName === 'DIALOG' && !host._z77HelpBound) {
+            host._z77HelpBound = true;
+            host.addEventListener('close', function () {
+                if (_win && _win.parentNode === host) _place();
+            });
+        }
     }
 
     function _headButton(className, marker, label, glyph) {
@@ -2011,12 +2053,18 @@ _Z77.core.help = (function () {
         return btn;
     }
 
-    /* The help of a window, or of the page (the first template outside any window). */
+    /* The help of a window, or outside a window: the open modal dialog's own (the 2FA dialog),
+     * else the page's — the first template outside any window. Neither may lie inside a window,
+     * and the stale content of a CLOSED dialog (the popup keeps its last body) offers none. */
     function _templateIn(win) {
         if (win) return win.querySelector('.z77-window__body template[data-help]');
-        var all = document.querySelectorAll('template[data-help]');
-        for (var i = 0; i < all.length; i++) {
-            if (!_Z77.core.windows.of(all[i])) return all[i];
+        var host = _Z77.core.windows.topHost();
+        var scopes = host.tagName === 'DIALOG' ? [host, document] : [document];
+        for (var s = 0; s < scopes.length; s++) {
+            var all = scopes[s].querySelectorAll('template[data-help]');
+            for (var i = 0; i < all.length; i++) {
+                if (!_Z77.core.windows.of(all[i]) && !all[i].closest('dialog:not([open])')) return all[i];
+            }
         }
         return null;
     }
@@ -2026,6 +2074,10 @@ _Z77.core.help = (function () {
     function _templateFor(el) {
         var win = _Z77.core.windows.of(el);
         if (win) return _templateIn(win);
+        // The «?» of the open dialog: the dialog's help (or the page's), not that of a window
+        // behind it whose field was focused last.
+        var host = _Z77.core.windows.topHost();
+        if (host !== document.body && host.contains(el)) return _templateIn(null);
         if (_last && _last.isConnected) {
             var lastWin = _Z77.core.windows.of(_last);
             var tpl = lastWin ? _templateIn(lastWin) : null;
@@ -2052,6 +2104,9 @@ _Z77.core.help = (function () {
      * the help being opened; a field of another window says nothing about this help. */
     function _lastKeyFor(tpl) {
         if (!_last || !_last.isConnected) return '';
+        // While a modal dialog is open only its own fields count (the page behind is not in use).
+        var host = _Z77.core.windows.topHost();
+        if (host !== document.body && !host.contains(_last)) return '';
         return _Z77.core.windows.of(_last) === _Z77.core.windows.of(tpl) ? _keyOf(_last) : '';
     }
 
@@ -2075,6 +2130,7 @@ _Z77.core.help = (function () {
     function open(tpl, key) {
         if (!tpl || !tpl.content) return null;
         var win = _win || _build();
+        _place();   // before the content: `_reveal()` measures in the document
         win.querySelector('.z77-help__title').textContent = tpl.getAttribute('data-help-title') || _Z77.core.i18n.t('common.help', 'Hilfe');
         win._z77Topic = tpl.getAttribute('data-help-topic') || '';
         _editButton(win, tpl.getAttribute('data-help-edit') || '');
@@ -2137,6 +2193,19 @@ _Z77.core.help = (function () {
         var old = root.querySelector('[data-help-addition]');
         if (old) old.parentNode.removeChild(old);
         if (fresh) root.appendChild(fresh.cloneNode(true));
+    }
+
+    /* An open help follows a modal dialog that opened after it (the shared popup calls this
+     * after `showModal()`); a closed help stays closed. */
+    function follow() {
+        if (_win && _win.isConnected) _place();
+    }
+
+    /* Whether the dialog content `root` gets a «?»: a help applies (the dialog's own, else the
+     * page's — the same choice F1 makes) AND `root` holds a field the help can be about. */
+    function appliesTo(root) {
+        if (!root || !_templateIn(null)) return false;
+        return Array.prototype.some.call(root.querySelectorAll('input, select, textarea'), _isField);
     }
 
     /* Removes the help window; the next «i» builds a fresh one, docked again. */
@@ -2219,7 +2288,7 @@ _Z77.core.help = (function () {
         _Z77.core.fetch.registerCommand('help-addition', function (p) { addition(p.topic, p.title, p.paragraphs); });
     }
 
-    return { open: open, close: close, addition: addition, bind: bind };
+    return { open: open, close: close, addition: addition, follow: follow, appliesTo: appliesTo, bind: bind };
 })();
 
 /* ── live listener ──────────────────────────────────────────────────────────
