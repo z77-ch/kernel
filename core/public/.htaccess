@@ -21,3 +21,32 @@
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteRule ^(.*)$ index.php/$1 [QSA,L]
 </IfModule>
+
+# --- Only the canonical host may be indexed (opt-in, SEO-HOST-NOINDEX-001) ---------
+# Every other hostname that reaches this same public/ (the release doors next /
+# current, a staging name, anything added later) answers with
+# `X-Robots-Tag: noindex, nofollow`. To use it: uncomment the block and put the
+# project's host (the one in `canonicalBaseUrl`) into the SetEnvIfNoCase line.
+#
+# ALLOWLIST, not a list of hosts to block: a door added later is protected without
+# anyone remembering this file. The price is the opposite mistake: a new legitimate
+# host stays noindex until it is named here, which everyone notices.
+#
+# Written as "set for everyone, then UNSET for the canonical host" on purpose:
+# LiteSpeed ignores a negated condition (`Header set ... env=!VAR`) and
+# `<If "%{HTTP_HOST} ...">`, both left the header on the canonical host itself.
+# `Header unset ... env=VAR` works on Apache and LiteSpeed, for static files and
+# for requests rewritten to index.php alike (probed on a LiteSpeed host 2026-09-22).
+#
+# Why here and not in PHP / a robots meta tag: static files (images, PDFs under
+# /media) never reach PHP, and the page cache keys on path, not on host, so a
+# host-dependent tag rendered by PHP would be cached for every host. robots.txt
+# cannot do it either: one file for all hosts, and Disallow stops crawling, not
+# indexing. The site-wide switch SEO_NOINDEX (var/state/noindex.flag) is separate
+# and still blocks every host when set.
+#
+# <IfModule mod_headers.c>
+#     SetEnvIfNoCase Host ^(www\.)?example\.ch$ Z77_CANONICAL_HOST
+#     Header set X-Robots-Tag "noindex, nofollow"
+#     Header unset X-Robots-Tag env=Z77_CANONICAL_HOST
+# </IfModule>
