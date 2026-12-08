@@ -15,6 +15,11 @@
  * it — for the active-state filter that is «Aktive» (table rule 6: it starts there), for a role
  * filter «Alle». The other options follow in the given order.
  *
+ * A TREE of options («Gruppe ▾» of the contact list, ui-patterns K4): `$parents` names each
+ * option's parent option — the picker then shows the levels (indent, path, one level at a time).
+ * The options stay in TREE ORDER (a parent before its children); what a chosen node includes (its
+ * sub-nodes) is the list's own rule, not the filter's.
+ *
  * The toolbar stands outside the list's fetch region: the links are built when the PAGE loads, so
  * a filter chosen after a column search that only reloaded the region drops that search (the
  * article list's group picker behaves the same — listing.md).
@@ -27,6 +32,7 @@
  * @var array<string, string> $options  value → label; MUST hold the extra's default
  * @var string $action                  the list URL the links point at
  * @var string|null $id                 DOM id — optional, default `{list id}-{key}-filter`
+ * @var array<string, string|null> $parents  optional: value → its parent's value (null = a root) — a tree
  */
 if (!isset($state, $key, $options, $action) || $options === []) { return; }
 $default = $state->definition->extraDefault($key);
@@ -35,13 +41,15 @@ $byValue = [];
 foreach ($options as $value => $text) {
     $byValue[(string) $value] = (string) $text;   // PHP turns a numeric-string key into an int
 }
+$parents = $parents ?? [];
 if (!isset($byValue[$default])) {
     throw new \InvalidArgumentException("The filter '{$key}' needs an option for its default '{$default}'");
 }
 $nodes = [];
 foreach ($byValue as $value => $text) {
     if ($value !== $default) {
-        $nodes[] = ['id' => $value, 'parent' => null, 'name' => $text];
+        $parent  = $parents[$value] ?? null;
+        $nodes[] = ['id' => $value, 'parent' => $parent === null ? null : (string) $parent, 'name' => $text];
     }
 }
 if ($nodes === []) { return; }
