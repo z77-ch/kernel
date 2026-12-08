@@ -18,7 +18,8 @@
  * An optional FILTER (`$filter`, e.g. the cut-off date) is a GET form `data-window-form="change"`
  * (core.js «windows»): inside the window a change re-renders the window in place; without the
  * script it is a plain GET and the URL renders the same content as a page. The action row stands
- * first (ADR-049); in the window «Schliessen» closes it, as a page «Zum Journal» goes back.
+ * first (ADR-049); in the window the × closes it (no «Schliessen», ADR-049 addendum 2026-12-08),
+ * as a page «Zum Journal» goes back.
  *
  * @var bool   $window      fetched as a window (else the page — the no-JS fallback)
  * @var string $origin      WindowOrigin of the opening request (echoed as `_origin`)
@@ -69,7 +70,7 @@ $filterId    = (string) ($filter['id'] ?? 'post-confirm-' . ($filter['name'] ?? 
         <?= $this->partial('partials/modalActions', [
             'submit'     => $shape === 'summary' ? (string) ($submit ?? 'Jetzt buchen') : '',
             'kind'       => 'confirm',
-            'cancel'     => $window ? 'Schliessen' : 'Zum Journal',
+            'cancel'     => $window ? '' : 'Zum Journal',
             'cancelHref' => $window ? '' : (string) ($back ?? ''),
         ], 'Z77\\Shared') ?>
         <?php if (!$window): ?>

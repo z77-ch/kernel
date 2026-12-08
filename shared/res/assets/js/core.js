@@ -2598,18 +2598,24 @@ _Z77.core.fill = (function () {
  * the script the save stays a plain, active button.
  *
  * Contract:
- *   form[data-dirty="clean|dirty"]  tracked; the server's value is the START: 'dirty' = what the
- *                                   form shows is not saved (a new record, an answer with errors)
- *                                   and stays dirty; 'clean' = compared with the state at load
+ *   form[data-dirty="clean"]        tracked: compared with the state it was LOADED with. The
+ *                                   server renders 'clean' — also for a new record (owner
+ *                                   2026-12-08: an untouched new form closes without the question,
+ *                                   its save is quiet until something is entered); the script
+ *                                   writes 'clean' / 'dirty' back (CSS styles the save from it)
  *   [data-dirty-submit]             the save inside it: `aria-disabled` follows, and while clean
  *                                   it does not submit (a click, Enter) — other submits pass
- *   input[type=hidden][name="_dirty_base"]  optional: carries the hash of the LOADED state
- *                                   through a POST that re-renders without saving (the server
- *                                   echoes the posted value) — set back, the form is clean again
- * The state is written back to `data-dirty` (CSS styles the save from it). Compared are the
- * named fields a submit would send, without `_…`, `csrf_token`, `entity_csrf` and `version`;
- * a field set back to its old value makes the form clean again. A part the server replaces
- * (`replace-html`) is compared too (MutationObserver).
+ *   input[type=hidden][name="_dirty_base"]  carries the hash of the LOADED state through a POST
+ *                                   that re-renders without saving («+ Weitere Zeilen», «anpassen»,
+ *                                   an answer with errors; the server echoes the posted value) —
+ *                                   the re-render compares with it: what was entered still counts
+ *                                   (a new record: against its empty load), set back is clean.
+ *                                   A form that re-renders posted values needs it
+ * Compared are the named fields a submit would send, without `_…`, `csrf_token`, `entity_csrf`
+ * and `version`; a field set back to its old value makes the form clean again. A part the server
+ * replaces (`replace-html`) is compared too (MutationObserver). A script that writes a field's
+ * FIRST value after the form was tracked (the block editor's hidden JSON) calls `settle(form)`:
+ * that value is no user change, the base is taken again — unless it came through `_dirty_base`.
  */
 _Z77.core.dirty = (function () {
     var SKIP = { csrf_token: 1, entity_csrf: 1, version: 1 };
@@ -2645,7 +2651,7 @@ _Z77.core.dirty = (function () {
 
     function _update(form) {
         if (form._z77DirtyBase === undefined) return;
-        var dirty = form._z77DirtySticky || _hash(_snapshot(form)) !== form._z77DirtyBase;
+        var dirty = _hash(_snapshot(form)) !== form._z77DirtyBase;
         form.setAttribute('data-dirty', dirty ? 'dirty' : 'clean');
         form.querySelectorAll('[data-dirty-submit]').forEach(function (b) {
             b.setAttribute('aria-disabled', dirty ? 'false' : 'true');
@@ -2658,18 +2664,31 @@ _Z77.core.dirty = (function () {
         if (container.matches && container.matches('form[data-dirty]')) forms.push(container);
         forms.forEach(function (form) {
             if (form._z77DirtyBase !== undefined) return;
-            form._z77DirtySticky = form.getAttribute('data-dirty') === 'dirty';
             // The state the form was LOADED with travels through a server round trip that does
             // not save («+ Weitere Zeilen», «anpassen», errors): the hidden `_dirty_base` keeps
             // its hash, the server hands it back, and the comparison stays with the saved state.
             var carry = form.querySelector('input[name="_dirty_base"]');
-            form._z77DirtyBase = carry && /^[0-9a-f]{8}$/.test(carry.value) ? carry.value : _hash(_snapshot(form));
+            form._z77DirtyCarried = !!(carry && /^[0-9a-f]{8}$/.test(carry.value));
+            form._z77DirtyBase = form._z77DirtyCarried ? carry.value : _hash(_snapshot(form));
             if (carry) carry.value = form._z77DirtyBase;
             if (window.MutationObserver) {
                 new MutationObserver(function () { _update(form); }).observe(form, { childList: true, subtree: true });
             }
             _update(form);
         });
+    }
+
+    /* A script wrote a field's first value after `track()` (no user change): the base is taken
+     * again, unless it came through `_dirty_base` (then it is the saved state's) or the user has
+     * already changed something. */
+    function settle(form) {
+        if (!form || form._z77DirtyBase === undefined) return;
+        if (!form._z77DirtyCarried && form.getAttribute('data-dirty') === 'clean') {
+            form._z77DirtyBase = _hash(_snapshot(form));
+            var carry = form.querySelector('input[name="_dirty_base"]');
+            if (carry) carry.value = form._z77DirtyBase;
+        }
+        _update(form);
     }
 
     /* Whether scope holds a form with unsaved changes. */
@@ -2696,7 +2715,7 @@ _Z77.core.dirty = (function () {
         track(document);
     }
 
-    return { bind: bind, track: track, isDirty: isDirty };
+    return { bind: bind, track: track, settle: settle, isDirty: isDirty };
 })();
 
 /* ── rows ───────────────────────────────────────────────────────────────────

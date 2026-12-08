@@ -17,14 +17,21 @@
  * @var string      $kind         'primary' (default) | 'danger' | 'confirm' (green: it writes into the
  *                                books, «Jetzt buchen» — backend-screen.md §2) — the submit's look
  * @var array       $submitAttrs  further attributes of the submit (e.g. ['name' => 'op', 'value' => 'save', 'form' => 'id'])
- * @var string      $cancel       label of the cancel button ('Schliessen' default; '' renders none).
- *                                Closes the popup (`data-popup-close`); inside an ADR-047 window
- *                                hand in $cancelHref instead — a link the window follows.
+ * @var string      $cancel       label of the cancel button; '' renders none. Default: «Abbrechen»
+ *                                beside a submit in a short confirm (`end` — its «no» answer) or
+ *                                with $cancelHref (back without saving); «Zurück» for a
+ *                                $cancelHref without a submit; else none. Since the ADR-049 addendum
+ *                                2026-12-08 a dialog and a window are closed by the × top right (and
+ *                                Esc) ONLY — a button whose sole effect is to close («Schliessen»)
+ *                                is not written. Pass a label only for a button that does something
+ *                                else: a link that leads somewhere ($cancelHref — «Zurück», «Zur
+ *                                Liste», «Abbrechen» back to a read view) or a short confirm's
+ *                                answer («Nein», «Abbrechen»; without $cancelHref it closes the
+ *                                popup, `data-popup-close`).
  * @var string      $cancelHref   optional: cancel as a link (window read view); gets data-window-link
- * @var string      $cancelKind   'quiet' (default, owner 2026-10-22: every dialog and window closes
- *                                with «Schliessen» RIGHT-aligned behind a thin rule, as the order
- *                                window since 2026-10-18 — a spacer is added unless `extra` brings
- *                                its own) | 'ghost' — the outlined button right after the controls
+ * @var string      $cancelKind   'quiet' (default, owner 2026-10-22: the cancel stands RIGHT-aligned
+ *                                behind a thin rule — a spacer is added unless `extra` brings its
+ *                                own) | 'ghost' — the outlined button right after the controls
  * @var string      $extra        raw HTML of further controls (already escaped by the caller)
  * @var array       $errors       ['count' => int, 'target' => first invalid field id] → partials/formErrorsLink
  * @var bool        $end          true → `--end`: the bar at the bottom. ADR-049 allows this for
@@ -34,13 +41,16 @@
 $submit      = (string) ($submit ?? 'Speichern');
 $kind        = in_array($kind ?? 'primary', ['danger', 'confirm'], true) ? $kind : 'primary';
 $submitAttrs = (array) ($submitAttrs ?? []);
-$cancel      = (string) ($cancel ?? 'Schliessen');
+$end         = (bool) ($end ?? false);
 $cancelHref  = (string) ($cancelHref ?? '');
+// The default cancel (ADR-049 addendum 2026-12-08): «Abbrechen» beside a submit when it answers
+// «no» (the short confirm) or leads back without saving ($cancelHref); «Zurück» for a link without
+// a submit; otherwise none — closing is the ×'s job.
+$cancel      = (string) ($cancel ?? ($submit !== '' && ($end || $cancelHref !== '') ? 'Abbrechen' : ($cancelHref !== '' ? 'Zurück' : '')));
 $cancelQuiet = ($cancelKind ?? 'quiet') === 'quiet';
 $cancelClass = $cancelQuiet ? 'be-btn be-btn--quiet' : 'be-btn be-btn--ghost';
 $extra       = (string) ($extra ?? '');
 $errors      = (array) ($errors ?? []);
-$end         = (bool) ($end ?? false);
 $class       = trim('z77-form-actions' . ($end ? ' z77-form-actions--end' : '') . ' ' . (string) ($class ?? ''));
 
 $attrs = '';
@@ -50,7 +60,10 @@ foreach ($submitAttrs as $name => $value) {
     }
     $attrs .= ' ' . $name . '="' . e((string) $value) . '"';
 }
+// Nothing to offer (a refused confirm, a picker without tools): no row at all — the × closes.
+$empty = $submit === '' && trim($extra) === '' && $cancel === '' && ($errors['count'] ?? 0) <= 0;
 ?>
+<?php if (!$empty): ?>
 <div class="<?= e($class) ?>">
     <?php if ($submit !== ''): ?>
     <button type="submit" class="be-btn be-btn--<?= $kind ?>"<?= $attrs ?>><?= e($submit) ?></button>
@@ -69,3 +82,4 @@ foreach ($submitAttrs as $name => $value) {
     <?= $this->partial('partials/formErrorsLink', ['count' => (int) $errors['count'], 'target' => (string) ($errors['target'] ?? '')], 'Z77\\Shared') ?>
     <?php endif; ?>
 </div>
+<?php endif; ?>
