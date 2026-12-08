@@ -2631,7 +2631,9 @@ _Z77.core.fill = (function () {
  *                                   `aria-disabled="true"`, its click is swallowed (capture phase —
  *                                   before `data-window-open`, a fetch trigger or a submit) and it
  *                                   shows `data-dirty-locks-title` as its title; clean again → its
- *                                   rendered `aria-disabled` and title come back. Without the script
+ *                                   rendered `aria-disabled` and title come back. A form control
+ *                                   (select, input, button) is `disabled` meanwhile («Vorschau
+ *                                   für» of the newsletter window). Without the script
  *                                   it stays active — the server checks what it acts on (Rule 7)
  * Compared are the named fields a submit would send, without `_…`, `csrf_token`, `entity_csrf`
  * and `version`; a field set back to its old value makes the form clean again. A part the server
@@ -2684,12 +2686,16 @@ _Z77.core.dirty = (function () {
     }
 
     /* A [data-dirty-locks] control waits (on) or is free again (off). What it was rendered with
-     * (`aria-disabled`, `title`) is kept on the element and given back. */
+     * (`aria-disabled`, `title`, `disabled`) is kept on the element and given back. A form control
+     * (a select, an input, a button) is `disabled` too: a swallowed click does not stop a select's
+     * list or a keyboard change. */
     function _lock(ctl, on) {
+        var field = /^(SELECT|INPUT|BUTTON|TEXTAREA)$/.test(ctl.tagName || '');
         if (on) {
             if (ctl._z77DirtyLocked) return;
-            ctl._z77DirtyLocked = { aria: ctl.getAttribute('aria-disabled'), title: ctl.getAttribute('title') };
+            ctl._z77DirtyLocked = { aria: ctl.getAttribute('aria-disabled'), title: ctl.getAttribute('title'), disabled: !!ctl.disabled };
             ctl.setAttribute('aria-disabled', 'true');
+            if (field) ctl.disabled = true;
             var why = ctl.getAttribute('data-dirty-locks-title');
             if (why) ctl.setAttribute('title', why);
             return;
@@ -2699,6 +2705,7 @@ _Z77.core.dirty = (function () {
         ctl._z77DirtyLocked = null;
         if (was.aria === null) ctl.removeAttribute('aria-disabled'); else ctl.setAttribute('aria-disabled', was.aria);
         if (was.title === null) ctl.removeAttribute('title'); else ctl.setAttribute('title', was.title);
+        if (field) ctl.disabled = was.disabled;
     }
 
     /* Starts tracking every form[data-dirty] in container (wire() calls it for new content). */
