@@ -26,10 +26,20 @@ namespace Z77\Shared\Listing;
  * LIST-DROP-STAGES-001): '3' leaves first on a narrow screen, '2' next,
  * null stays. The list computes its three track lists from the columns
  * ({@see ListDefinition::tracks()}), so a stage can never drift from them.
+ *
+ * `id` names the column for the column chooser «Spalten» (listing.md, table rule 7,
+ * list-columns-bauplan): a search column's id is its key (`f_date`), a plain column may
+ * be given one (`id: 'settled'` — never `f_…`, that is a search key's shape); a slot has
+ * none. `fixed` keeps a titled column always shown (the column that identifies the row —
+ * the name, the number of a document). A column is CHOOSABLE when it has an id, is no slot
+ * and is not fixed ({@see isChoosable()}); the user's choice stores the ids it hides.
  */
 final class Column
 {
     private const KEY = '/^f_[a-z][a-z0-9_]*$/';
+
+    /** The shape of a column id — what the chooser's endpoint accepts and stores. */
+    public const ID = '/^[a-z][a-z0-9_]{0,39}$/';
 
     private function __construct(
         public readonly ?string $key,
@@ -43,9 +53,14 @@ final class Column
         public readonly bool $descendingFirst,
         public readonly ?string $ariaLabel,
         public readonly ?string $checkForm = null,
+        public readonly ?string $id = null,
+        public readonly bool $fixed = false,
     ) {
         if ($key !== null && !preg_match(self::KEY, $key)) {
             throw new \InvalidArgumentException("A search field is named f_<name> — '{$key}' is not");
+        }
+        if ($id !== null && !preg_match(self::ID, $id)) {
+            throw new \InvalidArgumentException("A column id is [a-z][a-z0-9_], at most 40 characters — '{$id}' is not");
         }
         if ($priority !== null && !in_array($priority, ['2', '3'], true)) {
             throw new \InvalidArgumentException("A drop priority is '2' or '3' — '{$priority}' is not");
@@ -59,17 +74,26 @@ final class Column
      * A column that searches — and sorts when $sort is given. $parser reads
      * the typed value ({@see Parsers}); null keeps the text as typed. The
      * sort's FIRST direction: descending for numbers, dates and amounts
-     * (newest / largest first), ascending for names.
+     * (newest / largest first), ascending for names. Its chooser id is its key;
+     * `fixed: true` keeps it always shown.
      */
-    public static function search(string $key, string $label, string $width, ?string $sort = null, ?\Closure $parser = null, bool $numeric = false, ?string $priority = null, bool $descendingFirst = false, ?string $inputMode = null): self
+    public static function search(string $key, string $label, string $width, ?string $sort = null, ?\Closure $parser = null, bool $numeric = false, ?string $priority = null, bool $descendingFirst = false, ?string $inputMode = null, bool $fixed = false): self
     {
-        return new self($key, $label, $sort, $width, $numeric, $priority, $parser, $inputMode, $descendingFirst, null);
+        return new self($key, $label, $sort, $width, $numeric, $priority, $parser, $inputMode, $descendingFirst, null, null, $key, $fixed);
     }
 
-    /** A column with a title, sorting optional, no search. */
-    public static function plain(string $label, string $width, ?string $sort = null, bool $numeric = false, ?string $priority = null, bool $descendingFirst = false): self
+    /**
+     * A column with a title, sorting optional, no search. `id` makes it known to the
+     * column chooser (not `f_…` — that is a search key's shape); `fixed: true` keeps it
+     * always shown.
+     */
+    public static function plain(string $label, string $width, ?string $sort = null, bool $numeric = false, ?string $priority = null, bool $descendingFirst = false, ?string $id = null, bool $fixed = false): self
     {
-        return new self(null, $label, $sort, $width, $numeric, $priority, null, null, $descendingFirst, null);
+        if ($id !== null && str_starts_with($id, 'f_')) {
+            throw new \InvalidArgumentException("A plain column's id is not shaped like a search field — '{$id}' is");
+        }
+
+        return new self(null, $label, $sort, $width, $numeric, $priority, null, null, $descendingFirst, null, null, $id, $fixed);
     }
 
     /** A cell without a title — the state icon, a checkbox, a row action. */
@@ -104,5 +128,11 @@ final class Column
     public function isSlot(): bool
     {
         return $this->ariaLabel !== null;
+    }
+
+    /** The user may hide it in «Spalten»: it has an id, is no slot and is not fixed. */
+    public function isChoosable(): bool
+    {
+        return $this->id !== null && !$this->isSlot() && !$this->fixed;
     }
 }

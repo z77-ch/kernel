@@ -1,6 +1,8 @@
 <?php
 namespace Z77\Shared\ValueObjects;
 
+use Z77\Shared\Listing\Column;
+
 final class UserPreferences
 {
     /**
@@ -33,6 +35,25 @@ final class UserPreferences
      */
     private array $contentEdit = [];
 
+    /**
+     * The column chooser «Spalten» (listing.md, table rule 7): list id → the column ids the user
+     * HIDES — deviation-only (Rule 2): no key = no choice (the default set, the drop stages), `[]` =
+     * a choice that shows everything. Hidden, not shown, is stored, so a column added later
+     * appears for everybody. Inert strings — the list's definition judges them on read
+     * (`ListDefinition::withHidden()`).
+     *
+     * @var array<string, list<string>>
+     */
+    private array $listColumns = [];
+
+    /** At most this many lists carry a choice — a further one is refused, nothing is evicted. */
+    public const LIST_COLUMNS_MAX_LISTS = 100;
+
+    /** At most this many hidden column ids per list. */
+    public const LIST_COLUMNS_MAX_IDS = 40;
+
+    private const LIST_ID   = '/^[a-z][a-z0-9-]{0,63}$/';
+
     public function __construct(array $data = [])
     {
         $this->palette   = $data['palette']    ?? self::DEFAULT_PALETTE;
@@ -44,6 +65,15 @@ final class UserPreferences
         }
         foreach ((array) ($data['content_edit'] ?? []) as $viewArea => $on) {
             $this->contentEdit[(string) $viewArea] = (bool) $on;
+        }
+        // Read leniently: a stored entry of the wrong shape is skipped, never an error on a page.
+        foreach ((array) ($data['list_columns'] ?? []) as $listId => $ids) {
+            if (count($this->listColumns) >= self::LIST_COLUMNS_MAX_LISTS) {
+                break;
+            }
+            if (is_string($listId) && preg_match(self::LIST_ID, $listId) && is_array($ids)) {
+                $this->listColumns[$listId] = array_slice(self::columnIds($ids), 0, self::LIST_COLUMNS_MAX_IDS);
+            }
         }
     }
 
@@ -59,6 +89,12 @@ final class UserPreferences
     public function isContentEditEnabled(string $viewArea): bool
     {
         return $this->contentEdit[$viewArea] ?? false;
+    }
+
+    /** @return list<string>|null the column ids hidden in list $listId; null = no choice */
+    public function hiddenListColumns(string $listId): ?array
+    {
+        return $this->listColumns[$listId] ?? null;
     }
 
     public function setPalette(string $palette): void  { $this->palette   = $palette; }
@@ -99,6 +135,47 @@ final class UserPreferences
         }
     }
 
+    /**
+     * Stores the user's column choice of list $listId: the ids it hides (`[]` = everything shown),
+     * or null = no choice («Standard wiederherstellen»). Refuses a list id that is not kebab-case, a
+     * column id off its shape, more than {@see LIST_COLUMNS_MAX_IDS} ids and a list beyond
+     * {@see LIST_COLUMNS_MAX_LISTS} (\InvalidArgumentException) — nothing is changed then.
+     *
+     * @param list<string>|null $ids
+     */
+    public function setHiddenListColumns(string $listId, ?array $ids): void
+    {
+        if (!preg_match(self::LIST_ID, $listId)) {
+            throw new \InvalidArgumentException("A list id is kebab-case — '{$listId}' is not");
+        }
+        if ($ids === null) {
+            unset($this->listColumns[$listId]);
+            return;
+        }
+        foreach ($ids as $id) {
+            if (!is_string($id) || !preg_match(Column::ID, $id)) {
+                throw new \InvalidArgumentException('A column id is [a-z][a-z0-9_], at most 40 characters');
+            }
+        }
+        $clean = self::columnIds($ids);
+        if (count($clean) > self::LIST_COLUMNS_MAX_IDS) {
+            throw new \InvalidArgumentException('At most ' . self::LIST_COLUMNS_MAX_IDS . ' hidden columns per list');
+        }
+        if (!isset($this->listColumns[$listId]) && count($this->listColumns) >= self::LIST_COLUMNS_MAX_LISTS) {
+            throw new \InvalidArgumentException('At most ' . self::LIST_COLUMNS_MAX_LISTS . ' lists with a column choice');
+        }
+        $this->listColumns[$listId] = $clean;
+    }
+
+    /**
+     * @param array<mixed> $ids
+     * @return list<string> the ids of the right shape, each once, in their order
+     */
+    private static function columnIds(array $ids): array
+    {
+        return array_values(array_unique(array_filter($ids, static fn($id) => is_string($id) && preg_match(Column::ID, $id) === 1)));
+    }
+
     public function toArray(): array
     {
         $data = [
@@ -111,6 +188,10 @@ final class UserPreferences
         }
         if ($this->contentEdit !== []) {
             $data['content_edit'] = $this->contentEdit;
+        }
+        // Written whenever a choice exists — or the next appearance save would drop every choice.
+        if ($this->listColumns !== []) {
+            $data['list_columns'] = $this->listColumns;
         }
         return $data;
     }

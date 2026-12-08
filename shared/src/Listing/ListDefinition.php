@@ -21,6 +21,10 @@ use Z77\Core\Http\RequestMode;
  * narrows the list to one run, a batch), a PATTERN: a regular expression the
  * value must match, the default '' = not narrowed (`'batch' =>
  * '/^[0-9a-f]{32}$/'`, owner 2026-10-23). Anything else is the default.
+ *
+ * The user's column choice («Spalten», table rule 7) is a reduced COPY
+ * ({@see withHidden()}, built by `ColumnChoice::apply()`): every method below
+ * answers for the columns it still shows, {@see declared()} for all of them.
  */
 final class ListDefinition
 {
@@ -41,6 +45,15 @@ final class ListDefinition
     /** @var array<string, list<string>|string> extra key → allowed values (the first is the default) or a pattern (default '') */
     private array $extras;
 
+    /** @var list<Column> every declared column — what the chooser lists ({@see declared()}) */
+    private array $declared;
+
+    /** @var array<string, true> the choosable column ids this copy leaves out ({@see withHidden()}) */
+    private array $hidden = [];
+
+    /** The user's column choice is applied — even one that hides nothing ({@see isChosen()}). */
+    private bool $chosen = false;
+
     /**
      * @param string $id       the list's name — the id of its search form, the prefix of its inputs (`{id}-{key}`), its fetch region (`{id}-list`)
      * @param list<Column> $columns
@@ -60,9 +73,16 @@ final class ListDefinition
             throw new \InvalidArgumentException('A page holds at least one row');
         }
         $this->columns = array_values($columns);
+        $ids = [];
         foreach ($this->columns as $column) {
             if (!$column instanceof Column) {
                 throw new \InvalidArgumentException('A list is made of Column objects');
+            }
+            if ($column->id !== null) {
+                if (isset($ids[$column->id])) {
+                    throw new \InvalidArgumentException("Column id '{$column->id}' is declared twice");
+                }
+                $ids[$column->id] = true;
             }
             if ($column->key !== null) {
                 if (isset($this->byKey[$column->key])) {
@@ -94,13 +114,76 @@ final class ListDefinition
                 throw new \InvalidArgumentException("Extra '{$key}' names its allowed values, the first being the default");
             }
         }
-        $this->extras = $extras;
+        $this->extras   = $extras;
+        $this->declared = $this->columns;
     }
 
-    /** @return list<Column> */
+    /** @return list<Column> the columns this list renders — without the ones the user's choice hides */
     public function columns(): array
     {
         return $this->columns;
+    }
+
+    /** @return list<Column> every declared column, hidden or not — the column chooser lists them */
+    public function declared(): array
+    {
+        return $this->declared;
+    }
+
+    /**
+     * A copy without the CHOOSABLE columns named in $ids (the user's column choice, listing.md,
+     * table rule 7): `columns()`, `searchKeys()`, `sorts()`, `tracks()` and `read()` follow, so a
+     * hidden column's head, search, sort and track are gone together and its search value and
+     * sort are not read. An id the list does not know (a removed or renamed column) and the id of
+     * a fixed column (a hand-made POST) are ignored. The DEFAULT sort stays valid even when its
+     * column is hidden — the list keeps its order. The copy is {@see isChosen()} even when $ids
+     * hides nothing: a stored choice switches the early drop stages off (list-columns-bauplan §3).
+     *
+     * @param list<string> $ids
+     */
+    public function withHidden(array $ids): self
+    {
+        $hidden = [];
+        foreach ($this->declared as $column) {
+            if ($column->isChoosable() && in_array($column->id, $ids, true)) {
+                $hidden[(string) $column->id] = true;
+            }
+        }
+        $copy          = clone $this;
+        $copy->hidden  = $hidden;
+        $copy->chosen  = true;
+        $copy->columns = array_values(array_filter($this->declared, static fn(Column $c) => $c->id === null || !isset($hidden[$c->id])));
+        $copy->byKey   = [];
+        $copy->sorts   = [];
+        foreach ($copy->columns as $column) {
+            if ($column->key !== null) {
+                $copy->byKey[$column->key] = $column;
+            }
+            if ($column->sort !== null) {
+                $copy->sorts[$column->sort] = $column->descendingFirst;
+            }
+        }
+        if (!isset($copy->sorts[$this->defaultSort])) {
+            $copy->sorts[$this->defaultSort] = $this->sorts[$this->defaultSort];   // the constructor guarantees it, every copy keeps it
+        }
+
+        return $copy;
+    }
+
+    /**
+     * Whether the cell of column $id is rendered — false only for a column the user's choice
+     * hides. An id the list does not declare answers true: a typo in a row template shows a cell
+     * too many (visible at once), never hides one.
+     */
+    public function shows(string $id): bool
+    {
+        return !isset($this->hidden[$id]);
+    }
+
+    /** The user's column choice is applied (a stored choice, even one hiding nothing). */
+    public function isChosen(): bool
+    {
+        return $this->chosen;
     }
 
     public function column(string $key): Column
