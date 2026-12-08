@@ -114,6 +114,14 @@ final class ListDefinition
                 throw new \InvalidArgumentException("Extra '{$key}' names its allowed values, the first being the default");
             }
         }
+        // A column id names a field of the address when the chooser hides the column
+        // (ColumnChoice::returnPath() drops it) — it must never be an extra's key or a reserved one,
+        // or hiding the column would drop the list's filter or its page (list-columns-bauplan C2).
+        foreach (array_keys($ids) as $id) {
+            if (isset($extras[$id]) || in_array($id, self::RESERVED, true)) {
+                throw new \InvalidArgumentException("Column id '{$id}' is an extra's or a reserved key of list '{$this->id}'");
+            }
+        }
         $this->extras   = $extras;
         $this->declared = $this->columns;
     }

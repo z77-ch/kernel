@@ -10,9 +10,11 @@
  *
  *   - the title, then the action row (ADR-049): «Übernehmen»; «Standard wiederherstellen» only while
  *     a choice is stored (it removes it);
- *   - one checkbox per titled column of the DECLARED list, in column order: a choosable one ticked
+ *   - one checkbox per DATA column of the DECLARED list, in column order: a choosable one ticked
  *     while shown (`show[]`), a fixed one ticked and disabled (it is not sent) — the user sees every
- *     column; the leading cells (slots) are not listed, they always stay;
+ *     column; the leading cells are not listed, they always stay: the slots and a titled leading
+ *     cell such as the «Aktiv» switch (table rule 5b) — a titled column with neither an id nor
+ *     `fixed` (an opted-in list gives every DATA column one of the two, listing.md);
  *   - `offered[]` names every choosable id of this view, so the endpoint keeps the hidden ids of
  *     another view of the same list; `sorted` the column the list is sorted by — hidden now, the
  *     sort ends with it;
@@ -33,7 +35,9 @@
 use Z77\Shared\Listing\Column;
 use Z77\Shared\Listing\ColumnChoice;
 
-$titled    = array_values(array_filter($definition->declared(), static fn(Column $c) => !$c->isSlot()));
+// The DATA columns: titled, and named for the chooser (an id) or fixed — a titled leading cell
+// («Aktiv», table rule 5b) has neither and is no column the chooser lists or counts.
+$titled    = array_values(array_filter($definition->declared(), static fn(Column $c) => !$c->isSlot() && ($c->id !== null || $c->fixed)));
 $choosable = array_values(array_filter($titled, static fn(Column $c) => $c->isChoosable()));
 if (count($choosable) < 3) {
     return;
