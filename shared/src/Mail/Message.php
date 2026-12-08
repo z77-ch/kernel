@@ -122,13 +122,16 @@ final class Message
      * `application/octet-stream`. Without an HTML body the part is not sent (nothing could
      * show it).
      *
-     * @throws \InvalidArgumentException the file is not readable, or the cid has a bad shape
+     * An EMPTY file is refused like an unreadable one: an empty inline part shows a broken image
+     * in the client (a logo upload cut off half-way, a zero-byte placeholder).
+     *
+     * @throws \InvalidArgumentException the file is not readable or empty, or the cid has a bad shape
      */
     public function embed(string $path, string $cid): self
     {
         $bytes = is_file($path) && is_readable($path) ? @file_get_contents($path) : false;
-        if ($bytes === false) {
-            throw new \InvalidArgumentException("Inline file is not readable: '{$path}'.");
+        if ($bytes === false || $bytes === '') {
+            throw new \InvalidArgumentException("Inline file is not readable or empty: '{$path}'.");
         }
         $info = @getimagesizefromstring($bytes);
         $mime = is_array($info) && isset($info['mime']) ? (string) $info['mime'] : 'application/octet-stream';

@@ -17,6 +17,8 @@
  *   [data-print]                  any clickable → window.print()
  *   select[data-switch]           shows the [data-switch-case] of its value in its [data-switch-scope] (see «small triggers»)
  *   form[data-dirty="clean|dirty"] knows unsaved changes; its [data-dirty-submit] follows (see «dirty forms»)
+ *   [data-dirty-locks="<form id>"] a control that waits while that form holds unsaved changes;
+ *     [data-dirty-locks-title="…"]  its title meanwhile (see «dirty forms»)
  *   [data-fetch-get][data-popup-refresh="<region>"]  the popup it opens reloads that fetch region on close (see «popup»)
  *   [data-fill-url="<url>"]       a choice fills fields of its [data-fill-scope] (see «fill»)
  *   [data-rows="<prefix>"]        rows to add, remove, drag and indent — [data-row], [data-row-grip],
@@ -1206,7 +1208,10 @@ _Z77.core.fetch = (function () {
  *                                   the newsletter's tab «Empfänger» (F-22, owner 2026-12-05).
  * The request goes to the link's / form's own URL in fetch mode; the server
  * answers the page's `main` (fetch skeleton), in which the region with the
- * same name is looked up and swapped in. The address bar follows
+ * same name is looked up and swapped in. The answer's embedded envelope runs
+ * its `commands` after the swap (a part outside the region that follows it,
+ * e.g. a count in a tab label: `replace-html`); its flashes and messages are
+ * left out — a region load is quiet. The address bar follows
  * (history.replaceState), so a reload or a bookmark shows the same state.
  * Focus returns to the element with the same id when there is one; a focused
  * text field keeps what was typed during the load (and fires `input` when that
@@ -1242,7 +1247,11 @@ _Z77.core.region = (function () {
             .then(function (r) { return r.text(); })
             .then(function (html) {
                 if (_latest[name] !== ticket) return;      // a newer load owns the region
-                var doc = new DOMParser().parseFromString(html, 'text/html');
+                // The answer's embedded envelope: its COMMANDS run after the swap (a part outside
+                // the region that follows it — the newsletter's tab count, owner 2026-12-08);
+                // flashes and messages stay out, a region load is quiet.
+                var extracted = _Z77.core.fetch.extractEnvelope(html);
+                var doc = new DOMParser().parseFromString(extracted.html, 'text/html');
                 var fresh = doc.querySelector('[data-fetch-region="' + name + '"]');
                 if (!fresh) { fail(); return; }
                 // What was typed while the load ran stays (a search as you type, «pick list»):
@@ -1256,8 +1265,13 @@ _Z77.core.region = (function () {
                 // blur checks work (the region's own links and forms are delegated anyway). Inside
                 // a window, its requests answer into that window.
                 var win = _Z77.core.windows.of(fresh);
-                _Z77.core.wire(fresh, undefined, win ? { window: win.getAttribute('data-z77-window') } : undefined);
+                var wctx = win ? { window: win.getAttribute('data-z77-window') } : undefined;
+                _Z77.core.wire(fresh, undefined, wctx);
                 _bindCheckUrl(fresh);
+                var env = extracted.envelope;
+                if (env && env.commands && env.commands.length) {
+                    _Z77.core.fetch.handleEnvelope({ commands: env.commands, data: env.data }, url, wctx);
+                }
                 if (focusId) {
                     var el = fresh.querySelector('#' + CSS.escape(focusId));
                     if (el) {
@@ -2611,6 +2625,14 @@ _Z77.core.fill = (function () {
  *                                   the re-render compares with it: what was entered still counts
  *                                   (a new record: against its empty load), set back is clean.
  *                                   A form that re-renders posted values needs it
+ *   [data-dirty-locks="<form id>"]  a control OUTSIDE (or inside) that form whose action works on
+ *                                   the SAVED state (owner 2026-12-08: «Testmail …» / «Senden …» of
+ *                                   the newsletter window): while the form is dirty it is
+ *                                   `aria-disabled="true"`, its click is swallowed (capture phase —
+ *                                   before `data-window-open`, a fetch trigger or a submit) and it
+ *                                   shows `data-dirty-locks-title` as its title; clean again → its
+ *                                   rendered `aria-disabled` and title come back. Without the script
+ *                                   it stays active — the server checks what it acts on (Rule 7)
  * Compared are the named fields a submit would send, without `_…`, `csrf_token`, `entity_csrf`
  * and `version`; a field set back to its old value makes the form clean again. A part the server
  * replaces (`replace-html`) is compared too (MutationObserver). A script that writes a field's
@@ -2656,6 +2678,27 @@ _Z77.core.dirty = (function () {
         form.querySelectorAll('[data-dirty-submit]').forEach(function (b) {
             b.setAttribute('aria-disabled', dirty ? 'false' : 'true');
         });
+        if (form.id) {
+            document.querySelectorAll('[data-dirty-locks="' + CSS.escape(form.id) + '"]').forEach(function (c) { _lock(c, dirty); });
+        }
+    }
+
+    /* A [data-dirty-locks] control waits (on) or is free again (off). What it was rendered with
+     * (`aria-disabled`, `title`) is kept on the element and given back. */
+    function _lock(ctl, on) {
+        if (on) {
+            if (ctl._z77DirtyLocked) return;
+            ctl._z77DirtyLocked = { aria: ctl.getAttribute('aria-disabled'), title: ctl.getAttribute('title') };
+            ctl.setAttribute('aria-disabled', 'true');
+            var why = ctl.getAttribute('data-dirty-locks-title');
+            if (why) ctl.setAttribute('title', why);
+            return;
+        }
+        var was = ctl._z77DirtyLocked;
+        if (!was) return;
+        ctl._z77DirtyLocked = null;
+        if (was.aria === null) ctl.removeAttribute('aria-disabled'); else ctl.setAttribute('aria-disabled', was.aria);
+        if (was.title === null) ctl.removeAttribute('title'); else ctl.setAttribute('title', was.title);
     }
 
     /* Starts tracking every form[data-dirty] in container (wire() calls it for new content). */
@@ -2675,6 +2718,13 @@ _Z77.core.dirty = (function () {
                 new MutationObserver(function () { _update(form); }).observe(form, { childList: true, subtree: true });
             }
             _update(form);
+        });
+        // A control in the new content that waits for a form: the form's state as it stands (the
+        // form may be in the same content — found there first, before it enters the document).
+        container.querySelectorAll('[data-dirty-locks]').forEach(function (c) {
+            var id = c.getAttribute('data-dirty-locks');
+            var form = (id && container.querySelector('#' + CSS.escape(id))) || (id && document.getElementById(id));
+            if (form && form._z77DirtyBase !== undefined) _lock(c, form.getAttribute('data-dirty') === 'dirty');
         });
     }
 
@@ -2703,6 +2753,15 @@ _Z77.core.dirty = (function () {
                 if (form) _update(form);
             });
         });
+        // Capture phase: a waiting control's click never reaches the window opener, a fetch
+        // trigger or a submit (they listen later — on the document's bubble phase or below).
+        document.addEventListener('click', function (e) {
+            var ctl = e.target && e.target.closest ? e.target.closest('[data-dirty-locks]') : null;
+            if (ctl && ctl._z77DirtyLocked) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+            }
+        }, true);
         // Capture phase: a clean save never reaches the fetch submit of a window or region.
         document.addEventListener('submit', function (e) {
             var form = e.target;
