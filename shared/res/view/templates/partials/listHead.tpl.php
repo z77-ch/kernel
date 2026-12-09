@@ -22,9 +22,13 @@
  * @var \Z77\Shared\Listing\ListState $state
  * @var string $action                the list URL the sort links point at
  * @var array<string, string> $keep   more query keys every link carries — optional
+ * @var bool $sortable               false = no title sorts — a HIERARCHY keeps its tree order and only
+ *                                   searches (backend-screen.md §4, «hierarchies search like a list»,
+ *                                   owner 2026-12-09); optional, default true
  */
-$keep  = $keep ?? [];
-$links = static fn(string $query): string => $action . '?' . ltrim(http_build_query($keep) . '&' . $query, '&');
+$keep     = $keep ?? [];
+$sortable = $sortable ?? true;
+$links    = static fn(string $query): string => $action . '?' . ltrim(http_build_query($keep) . '&' . $query, '&');
 ?>
 <div class="be-list__head">
     <?php foreach ($definition->columns() as $column): ?>
@@ -36,14 +40,14 @@ $links = static fn(string $query): string => $action . '?' . ltrim(http_build_qu
     <?php elseif ($column->isSearchable()): ?>
     <?php $key = (string) $column->key; $id = $definition->inputId($key); ?>
     <span class="be-list__col be-list__find<?= $column->numeric ? ' be-list__col--num' : '' ?><?= $state->value($key) !== '' ? ' be-list__find--active' : '' ?><?= $state->isInvalid($key) ? ' be-list__find--invalid' : '' ?>"<?= $priority ?>>
-        <?php if ($column->isSortable()): ?>
+        <?php if ($sortable && $column->isSortable()): ?>
         <a class="be-list__sort" data-fetch-region-link href="<?= e($links($state->sortQuery((string) $column->sort))) ?>"<?= ($d = $state->sortDirection((string) $column->sort)) !== null ? ' data-sort="' . $d . '"' : ' data-sort' ?>><?= e($column->label) ?></a>
         <?php else: ?>
         <span class="be-list__find-label"><?= e($column->label) ?></span>
         <?php endif; ?>
         <?= $this->partial('partials/listFindPop', ['id' => $id, 'key' => $key, 'label' => $column->label, 'form' => $definition->id, 'value' => $state->value($key), 'invalid' => $state->isInvalid($key), 'inputMode' => $column->inputMode], 'Z77\Shared') ?>
     </span>
-    <?php elseif ($column->isSortable()): ?>
+    <?php elseif ($sortable && $column->isSortable()): ?>
     <span class="be-list__col<?= $column->numeric ? ' be-list__col--num' : '' ?>"<?= $priority ?>><a class="be-list__sort" data-fetch-region-link href="<?= e($links($state->sortQuery((string) $column->sort))) ?>"<?= ($d = $state->sortDirection((string) $column->sort)) !== null ? ' data-sort="' . $d . '"' : ' data-sort' ?>><?= e($column->label) ?></a></span>
     <?php else: ?>
     <span class="be-list__col<?= $column->numeric ? ' be-list__col--num' : '' ?>"<?= $priority ?>><?= e($column->label) ?></span>

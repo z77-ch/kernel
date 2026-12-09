@@ -5,7 +5,8 @@
  *
  *   [data-z77-popup]              <dialog> root for the popup channel
  *   [data-z77-popup-body]         injection target inside the popup
- *   [data-popup-close]            any clickable closes the popup
+ *   [data-popup-close]            any clickable closes the popup (× and Esc too — asked first while its
+ *                                 save form holds unsaved changes, see «dirty forms»)
  *   [data-popup-help]             the popup's «?» — shown only when a help applies to its fields (see «help»)
  *   [data-z77-field-wrapper]      wrapper holding a labelled <input>/<select>
  *   [data-z77-field-error]        error-message slot (auto-created if absent)
@@ -223,11 +224,22 @@ _Z77.core.popup = (function () {
         if (helpBtn) helpBtn.hidden = !_Z77.core.help.appliesTo(body);
     }
 
-    function close() {
+    /* Closes the popup. A user's close (× / [data-popup-close], Esc) of a dialog whose save form
+     * holds unsaved changes asks first — the windows' question («dirty forms», owner 2026-12-08,
+     * POPUP-ESC-001 amended); untouched, or a short confirm (no form[data-dirty]), it closes at
+     * once. `force` (a save's `close-modal`) never asks. Returns whether it closed. */
+    function close(force) {
         var root = _root();
-        if (!root) return;
+        if (!root) return false;
+        if (!force && root.open && !_Z77.core.dirty.confirmDiscard(root)) return false;
         root.removeAttribute('data-fullscreen'); // reset so the next popup opens normal
         if (root.open && typeof root.close === 'function') root.close();
+        return true;
+    }
+
+    /* A window over the dialog (WIN-002) owns its own Esc and close controls. */
+    function _hasWindow(root) {
+        return !!root.querySelector('[data-z77-windows] > [data-z77-window]');
     }
 
     /* [data-popup-refresh="<region>"] on the trigger that opened the popup: when the popup closes
@@ -260,9 +272,29 @@ _Z77.core.popup = (function () {
         // No close-on-backdrop-click: an edit is only discarded via the explicit
         // cancel control ([data-popup-close]) so a stray click — or a text
         // selection dragged onto the backdrop — never loses the form.
+        // A [data-popup-close] inside a window over the dialog closes that window (windows), not
+        // the dialog — nor does it ask about the dialog's form.
         root.addEventListener('click', function (e) {
             if (e.target.closest('[data-popup-fullscreen]')) { root.toggleAttribute('data-fullscreen'); return; }
-            if (e.target.closest('[data-popup-close]')) close();
+            if (e.target.closest('[data-popup-close]') && !e.target.closest('[data-z77-window]')) close();
+        });
+        // The native Esc of the dialog («dirty forms»): with unsaved changes it is taken before
+        // the browser closes the dialog — the question, and only a «yes» closes. A keydown
+        // prevented by a control that used it (a tree picker's popover, the context menu) or by
+        // the windows (one stands over the dialog, WIN-002) is not ours. Untouched, the
+        // browser's own Esc closes as before. On the document's bubble phase: after those.
+        document.addEventListener('keydown', function (e) {
+            if (e.key !== 'Escape' || e.defaultPrevented || !root.open || _hasWindow(root)) return;
+            if (!_Z77.core.dirty.isDirty(root)) return;
+            e.preventDefault();
+            close();
+        });
+        // A close request that comes without that keydown (another device's back gesture): the
+        // same question, as far as the browser lets the dialog stay (`cancelable`).
+        root.addEventListener('cancel', function (e) {
+            if (e.defaultPrevented || !e.cancelable || _hasWindow(root) || !_Z77.core.dirty.isDirty(root)) return;
+            e.preventDefault();
+            close();
         });
     }
 
@@ -1078,7 +1110,8 @@ _Z77.core.fetch = (function () {
             if (win) _Z77.core.windows.close(win, true);
             return;
         }
-        if (document.querySelector('[data-z77-popup]')) { _Z77.core.popup.close(); return; }
+        // A save has already happened: no question (`force`, «dirty forms»).
+        if (document.querySelector('[data-z77-popup]')) { _Z77.core.popup.close(true); return; }
         var dialog = document.querySelector('dialog[open]');
         if (dialog && typeof dialog.close === 'function') dialog.close();
     });
@@ -1097,12 +1130,31 @@ _Z77.core.fetch = (function () {
         if (p.replace && win) { _Z77.core.windows.load(win, p.url); return; }
         _Z77.core.windows.open(p.url, { origin: p.origin || '', parent: win ? win.getAttribute('data-z77-window') : '' });
     });
-    // {action: 'refresh-region', name, origin?} — a fetch region reloads by its own address
+    // {action: 'refresh-region', name, origin?, params?} — a fetch region reloads by its own address
     // (`data-fetch-region-src`, else the page's): the list behind a window, a total block.
+    // `data-fetch-region-keep="<key>"` on the region (opt-in, owner 2026-12-09 — a tree's groups
+    // stay open after a save): the values of its CHECKED `[data-fetch-region-keep-value]` inputs
+    // ride along under that key, comma-joined (none → the key is dropped). `params` (from the
+    // answer, `{key: value}`) are set last — the chart's `reveal` of the row just saved. A GET: the
+    // server renders what the address says, nothing is trusted beyond that (Rule 7).
     registerCommand('refresh-region', function (p) {
         var scope = p.origin ? _Z77.core.windows.scope(p.origin) : document;
         var region = scope ? scope.querySelector('[data-fetch-region="' + p.name + '"]') : null;
-        if (region) _Z77.core.region.load(region, region.getAttribute('data-fetch-region-src') || window.location.href);
+        if (!region) return;
+        var url = new URL(region.getAttribute('data-fetch-region-src') || window.location.href, window.location.href);
+        var keep = region.getAttribute('data-fetch-region-keep');
+        if (keep) {
+            var kept = [];
+            region.querySelectorAll('input[data-fetch-region-keep-value]:checked').forEach(function (i) {
+                kept.push(i.getAttribute('data-fetch-region-keep-value'));
+            });
+            if (kept.length) url.searchParams.set(keep, kept.join(','));
+            else url.searchParams.delete(keep);
+        }
+        if (p.params && typeof p.params === 'object') {
+            Object.keys(p.params).forEach(function (k) { url.searchParams.set(k, String(p.params[k])); });
+        }
+        _Z77.core.region.load(region, url.toString());
     });
     // {action: 'refresh-window', window?} — an open window reloads its own content from the
     // address it last loaded (a record fixed in a child window: the parent's summary follows).
@@ -1206,6 +1258,10 @@ _Z77.core.fetch = (function () {
  *                                   and saves nothing — the fields may belong to a save form
  *                                   elsewhere (`form=`), whose save decides (Rule 7). First user:
  *                                   the newsletter's tab «Empfänger» (F-22, owner 2026-12-05).
+ *   [data-fetch-region-keep="<key>"] on the region: a `refresh-region` carries the values of its
+ *                                   checked input[data-fetch-region-keep-value] under <key>,
+ *                                   comma-joined — what was open stays open (the chart's groups,
+ *                                   owner 2026-12-09; see the command).
  * The request goes to the link's / form's own URL in fetch mode; the server
  * answers the page's `main` (fetch skeleton), in which the region with the
  * same name is looked up and swapped in. The answer's embedded envelope runs
@@ -1807,8 +1863,7 @@ _Z77.core.windows = (function () {
         var ask = win.querySelector('[data-window-confirm-close]');
         if (!force && ask && !window.confirm(ask.getAttribute('data-window-confirm-close'))) return false;
         // Unsaved changes (form[data-dirty], «dirty forms») — asked once, unless the controller asked above.
-        if (!force && !ask && _Z77.core.dirty.isDirty(win)
-            && !window.confirm(_Z77.core.i18n.t('js.window.discard_changes', 'Ungespeicherte Änderungen verwerfen?'))) return false;
+        if (!force && !ask && !_Z77.core.dirty.confirmDiscard(win)) return false;
         var layer = win.parentNode;
         layer.removeChild(win);
         var left = _windowsIn(layer);
@@ -2607,7 +2662,10 @@ _Z77.core.fill = (function () {
 
 /* ── dirty forms ────────────────────────────────────────────────────────────
  * A form that knows whether it holds unsaved changes (owner 2026-10-18): its save is quiet while
- * there is nothing to save and calls when there is; a window asks before it drops changes. The
+ * there is nothing to save and calls when there is; a window AND the shared popup ask before they
+ * drop changes — × / [data-popup-close] and Esc, ONE question (`confirmDiscard()`, owner
+ * 2026-12-08), never after a save (`close-window` / `close-modal` force) and never for a short
+ * confirm (it has no form[data-dirty]). The
  * script only compares and shows — the server saves and checks whatever comes (Rule 7). Without
  * the script the save stays a plain, active button.
  *
@@ -2753,6 +2811,12 @@ _Z77.core.dirty = (function () {
         return !!(scope && scope.querySelector('form[data-dirty="dirty"]'));
     }
 
+    /* The ONE question before unsaved changes are dropped — a window's close and the shared
+     * popup's ask it alike (owner 2026-12-08): true when scope holds none, or the user agrees. */
+    function confirmDiscard(scope) {
+        return !isDirty(scope) || window.confirm(_Z77.core.i18n.t('js.window.discard_changes', 'Ungespeicherte Änderungen verwerfen?'));
+    }
+
     function bind() {
         ['input', 'change'].forEach(function (type) {
             document.addEventListener(type, function (e) {
@@ -2781,7 +2845,7 @@ _Z77.core.dirty = (function () {
         track(document);
     }
 
-    return { bind: bind, track: track, settle: settle, isDirty: isDirty };
+    return { bind: bind, track: track, settle: settle, isDirty: isDirty, confirmDiscard: confirmDiscard };
 })();
 
 /* ── rows ───────────────────────────────────────────────────────────────────
