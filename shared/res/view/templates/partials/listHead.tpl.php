@@ -12,7 +12,13 @@
  *   - a slot is an empty cell with an `aria-label`;
  *   - a selection slot (`Column::checkAll()`) is the checkbox «alle» for the rows
  *     of its form — rendered `hidden`, core.js («check all») reveals it, so a page
- *     without the script shows no dead control.
+ *     without the script shows no dead control. Opt-in `$checkAll` (owner 2026-12-09,
+ *     the newsletter's live list): `post` — a SAVING selection (rows that store
+ *     themselves, `data-fetch-toggle`): the box POSTs `{value}` ONCE to that url, the
+ *     server changes the whole set and answers with the list again (`data-check-all-post`);
+ *     `more` — [ticked, not ticked] selectable rows of the set on OTHER pages, so the box
+ *     says all / none / some for the whole set (`data-check-all-more`); `disabled` and
+ *     `title` — the box waits (the reason as its title).
  *
  * A row cell that should open its column's search is a `<label for="…">`
  * of the magnifier button — `$definition->inputId($key)`. A kernel partial, namespace
@@ -22,11 +28,14 @@
  * @var \Z77\Shared\Listing\ListState $state
  * @var string $action                the list URL the sort links point at
  * @var array<string, string> $keep   more query keys every link carries — optional
+ * @var array{post?: string, more?: array{0: int, 1: int}, disabled?: bool, title?: string} $checkAll
+ *                                   the selection head's opt-ins (above) — optional
  * @var bool $sortable               false = no title sorts — a HIERARCHY keeps its tree order and only
  *                                   searches (backend-screen.md §4, «hierarchies search like a list»,
  *                                   owner 2026-12-09); optional, default true
  */
 $keep     = $keep ?? [];
+$checkAll = $checkAll ?? [];
 $sortable = $sortable ?? true;
 $links    = static fn(string $query): string => $action . '?' . ltrim(http_build_query($keep) . '&' . $query, '&');
 ?>
@@ -34,7 +43,7 @@ $links    = static fn(string $query): string => $action . '?' . ltrim(http_build
     <?php foreach ($definition->columns() as $column): ?>
     <?php $priority = $column->priority !== null ? ' data-priority="' . e($column->priority) . '"' : ''; ?>
     <?php if ($column->checkForm !== null): ?>
-    <span class="be-list__col"<?= $priority ?>><label class="be-choice" title="Alle auswählen" hidden><input type="checkbox" class="be-choice__input" data-check-all="<?= e($column->checkForm) ?>" aria-label="Alle auswählen"></label></span>
+    <span class="be-list__col"<?= $priority ?>><label class="be-choice" title="<?= e((string) ($checkAll['title'] ?? 'Alle auswählen')) ?>" hidden><input type="checkbox" class="be-choice__input" data-check-all="<?= e($column->checkForm) ?>"<?= isset($checkAll['post']) ? ' data-check-all-post="' . e((string) $checkAll['post']) . '"' : '' ?><?= isset($checkAll['more']) ? ' data-check-all-more="' . (int) $checkAll['more'][0] . ' ' . (int) $checkAll['more'][1] . '"' : '' ?> aria-label="Alle auswählen"<?= !empty($checkAll['disabled']) ? ' disabled' : '' ?>></label></span>
     <?php elseif ($column->isSlot()): ?>
     <span class="be-list__col" aria-label="<?= e((string) $column->ariaLabel) ?>"<?= $priority ?>></span>
     <?php elseif ($column->isSearchable()): ?>

@@ -44,7 +44,9 @@
  *     a[data-fetch-region-link] / form[data-fetch-region-form] inside it (see «fetch regions»);
  *     [data-fetch-region-follow]  it reloads when one of its own fields changes (see «fetch regions»)
  *   input[data-check-all="<form id>"]  a list head's «alle»: ticks every row checkbox of that
- *                                 form; a row's change sets it (see «check all»)
+ *                                 form; a row's change sets it (see «check all»);
+ *     [data-check-all-post="<url>"]  rows that save themselves: ONE POST {value} instead (see «check all»)
+ *     [data-check-all-more="<on> <off>"]  the set's selectable rows on other pages (see «check all»)
  *   [data-fetch-live="<url>"]     asks <url> at intervals, the answer's commands do the rest;
  *     [data-fetch-live-every="<s>"]  seconds between two questions (see «live listener»)
  *   form[target="_blank"][data-submit-navigate="<url>"]
@@ -3964,6 +3966,19 @@ _Z77.core.triggers = (function () {
  * Ticking «alle» ticks / clears every row (each changed row fires `change`, so the live
  * listener's hold and «dirty» see it); a row's change sets «alle» to checked, unchecked or
  * indeterminate. Display only — the server judges every ticked row again (Rule 7).
+ *
+ * A SAVING selection (opt-in, owner 2026-12-09 — the newsletter's recipients: each row saves
+ * itself, `data-fetch-toggle`, so ticking the rows one by one would be one request per row):
+ *   [data-check-all-post="<url>"]   on the head: its change ticks NO row; it POSTs `{value: true|false}`
+ *        ONCE to <url> (busy guard; inside a window its context rides along). The SERVER decides
+ *        which rows change — the whole set it computes (all pages, its search), never a list the
+ *        client sends (Rule 7) — and answers with commands that bring the list again (`replace-html`).
+ *        Refused or not sent → the head shows the rows again.
+ *   [data-check-all-more="<on> <off>"]  on the head: the selectable rows of the set NOT on this page,
+ *        ticked / not ticked — they count in its checked / unchecked / indeterminate state, so a paged
+ *        list says it for the whole set. Rendered by the server; a row's own change keeps it right.
+ * A head rendered into a fragment before it joins the page (a `replace-html`) is synced once it is
+ * in the page — its rows are found by their form, which only a connected box has.
  */
 _Z77.core.checkAll = (function () {
     function _rows(head) {
@@ -3976,19 +3991,37 @@ _Z77.core.checkAll = (function () {
 
     function _sync(head) {
         var rows = _rows(head);
-        var on = rows.filter(function (el) { return el.checked; }).length;
-        head.checked = rows.length > 0 && on === rows.length;
-        head.indeterminate = on > 0 && on < rows.length;
+        var more = (head.getAttribute('data-check-all-more') || '').split(' ');
+        var moreOn = parseInt(more[0], 10) || 0;
+        var all = rows.length + moreOn + (parseInt(more[1], 10) || 0);
+        var on = rows.filter(function (el) { return el.checked; }).length + moreOn;
+        head.checked = all > 0 && on === all;
+        head.indeterminate = on > 0 && on < all;
+        // The box only SHOWS the rows — no work of its own: the live listener's «at work» reads the rows.
+        head.defaultChecked = head.checked;
     }
 
-    /* Reveals the boxes of container (a page, a swapped region) and shows what is ticked. */
+    /* Reveals the boxes of container (a page, a swapped region) and shows what is ticked. A box not
+     * in the page yet (a fragment a command is about to insert) is synced right after the insert. */
     function init(container) {
         container.querySelectorAll('input[data-check-all]').forEach(function (head) {
             var label = head.closest('label');
             if (label) label.hidden = false;
             head.hidden = false;
             _sync(head);
+            if (!head.isConnected) Promise.resolve().then(function () { if (head.isConnected) _sync(head); });
         });
+    }
+
+    /* A saving selection: one POST, the server's answer brings the list again. */
+    function _post(head) {
+        var win = _Z77.core.windows.of(head);
+        var ctx = win ? { window: win.getAttribute('data-z77-window') } : undefined;
+        var sent = _Z77.core.busy.guard(head, head, function () {
+            return _Z77.core.fetch.post(head.getAttribute('data-check-all-post'), { value: head.checked }, ctx)
+                .then(function (env) { if (!env || env.status !== 'success') _sync(head); });
+        });
+        if (sent === null) _sync(head);   // not sent — the box must not lie
     }
 
     function bind() {
@@ -3996,6 +4029,7 @@ _Z77.core.checkAll = (function () {
             var t = e.target;
             if (!t || !t.matches || t.type !== 'checkbox') return;
             if (t.matches('input[data-check-all]')) {
+                if (t.hasAttribute('data-check-all-post')) { _post(t); return; }
                 // Read once: each row's own change below re-syncs this box on its way.
                 var want = t.checked;
                 _rows(t).forEach(function (row) {
