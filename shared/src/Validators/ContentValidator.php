@@ -59,6 +59,44 @@ class ContentValidator extends EntityValidator
         $this->storedDocumentIds = $documents === null ? [] : BlockSchemaValidator::documentIds($storedBlocks, $this->schemas);
     }
 
+    /** @var list<string>|null the configured group keys; null = no group is checked (slot save, variant) */
+    private ?array $groupKeys = null;
+
+    /** The submitted group key — checked only when {@see self::useGroups()} was called. */
+    private string $group = '';
+
+    /**
+     * The group the dialog submitted and the keys a save may store (`backendConfig['contentGroups']`,
+     * Webseiten › Inhalte — owner 2026-12-09). The group is no field of the document (it is kept
+     * per slug, {@see \Z77\Shared\Entities\ContentGroup}), so it is handed in here and checked with
+     * the document's fields. `''` (no group) is always allowed; any other value must be one of the
+     * keys, so a crafted body cannot invent a group (a typo would otherwise open a group of its own).
+     *
+     * @param list<string> $keys
+     */
+    public function useGroups(array $keys, string $group): void
+    {
+        $this->groupKeys = array_values(array_map('strval', $keys));
+        $this->group     = $group;
+    }
+
+    /** The document's fields, then the group when one was handed in. */
+    protected function executeValidation(?array $only = null): void
+    {
+        parent::executeValidation($only);
+        if ($this->groupKeys !== null && ($only === null || in_array('group', $only, true))) {
+            $this->validateGroup($this->group);
+        }
+    }
+
+    public function validateGroup(string $group): void
+    {
+        if ($this->groupKeys === null || $group === '' || in_array($group, $this->groupKeys, true)) {
+            return;
+        }
+        $this->addFieldError('group', 'Diese Gruppe gibt es nicht.');
+    }
+
     public function validateSlug(string $slug): void
     {
         $this->validate('slug', 'Slug', $slug)->notEmpty()->isUrl();
