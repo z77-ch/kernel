@@ -25,6 +25,8 @@ use Z77\Core\Http\RequestMode;
  * The user's column choice («Spalten», table rule 7) is a reduced COPY
  * ({@see withHidden()}, built by `ColumnChoice::apply()`): every method below
  * answers for the columns it still shows, {@see declared()} for all of them.
+ * A column declared `offByDefault` is left out of the DEFAULT set already: the
+ * definition as constructed hides it, a choice shows it only when it names it.
  */
 final class ListDefinition
 {
@@ -53,6 +55,9 @@ final class ListDefinition
 
     /** The user's column choice is applied — even one that hides nothing ({@see isChosen()}). */
     private bool $chosen = false;
+
+    /** @var array<string, bool> every declared sort key → its first direction (descending) — a copy keeps the default sort's */
+    private array $declaredSorts = [];
 
     /**
      * @param string $id       the list's name — the id of its search form, the prefix of its inputs (`{id}-{key}`), its fetch region (`{id}-list`)
@@ -122,8 +127,19 @@ final class ListDefinition
                 throw new \InvalidArgumentException("Column id '{$id}' is an extra's or a reserved key of list '{$this->id}'");
             }
         }
-        $this->extras   = $extras;
-        $this->declared = $this->columns;
+        $this->extras        = $extras;
+        $this->declared      = $this->columns;
+        $this->declaredSorts = $this->sorts;
+        // The default set leaves out the columns declared off by default (Column::$offByDefault).
+        $off = [];
+        foreach ($this->declared as $column) {
+            if ($column->offByDefault) {
+                $off[(string) $column->id] = true;
+            }
+        }
+        if ($off !== []) {
+            $this->hide($off);
+        }
     }
 
     /** @return list<Column> the columns this list renders — without the ones the user's choice hides */
@@ -147,41 +163,61 @@ final class ListDefinition
      * column is hidden — the list keeps its order. The copy is {@see isChosen()} even when $ids
      * hides nothing: a stored choice switches the early drop stages off (list-columns-bauplan §3).
      *
-     * @param list<string> $ids
+     * A column declared `offByDefault` stays hidden unless $shown names it (and $ids does not) —
+     * the user's ticks of such columns are stored as shown, not as hidden ($shown names nothing
+     * else: an id of a column in the default set is ignored there).
+     *
+     * @param list<string> $ids   the hidden ids of the stored choice
+     * @param list<string> $shown the ids of columns off by default the choice shows
      */
-    public function withHidden(array $ids): self
+    public function withHidden(array $ids, array $shown = []): self
     {
         $hidden = [];
         foreach ($this->declared as $column) {
-            if ($column->isChoosable() && in_array($column->id, $ids, true)) {
+            if (!$column->isChoosable()) {
+                continue;
+            }
+            if (in_array($column->id, $ids, true) || ($column->offByDefault && !in_array($column->id, $shown, true))) {
                 $hidden[(string) $column->id] = true;
             }
         }
-        $copy          = clone $this;
-        $copy->hidden  = $hidden;
-        $copy->chosen  = true;
-        $copy->columns = array_values(array_filter($this->declared, static fn(Column $c) => $c->id === null || !isset($hidden[$c->id])));
-        $copy->byKey   = [];
-        $copy->sorts   = [];
-        foreach ($copy->columns as $column) {
-            if ($column->key !== null) {
-                $copy->byKey[$column->key] = $column;
-            }
-            if ($column->sort !== null) {
-                $copy->sorts[$column->sort] = $column->descendingFirst;
-            }
-        }
-        if (!isset($copy->sorts[$this->defaultSort])) {
-            $copy->sorts[$this->defaultSort] = $this->sorts[$this->defaultSort];   // the constructor guarantees it, every copy keeps it
-        }
+        $copy         = clone $this;
+        $copy->chosen = true;
+        $copy->hide($hidden);
 
         return $copy;
     }
 
     /**
+     * Leaves out the columns named in $hidden: `columns()`, `byKey`, `sorts` follow the declared
+     * columns that stay; the DEFAULT sort is kept even when its column is gone (the constructor
+     * guarantees it is declared, every copy keeps it).
+     *
+     * @param array<string, true> $hidden
+     */
+    private function hide(array $hidden): void
+    {
+        $this->hidden  = $hidden;
+        $this->columns = array_values(array_filter($this->declared, static fn(Column $c) => $c->id === null || !isset($hidden[$c->id])));
+        $this->byKey   = [];
+        $this->sorts   = [];
+        foreach ($this->columns as $column) {
+            if ($column->key !== null) {
+                $this->byKey[$column->key] = $column;
+            }
+            if ($column->sort !== null) {
+                $this->sorts[$column->sort] = $column->descendingFirst;
+            }
+        }
+        if (!isset($this->sorts[$this->defaultSort])) {
+            $this->sorts[$this->defaultSort] = $this->declaredSorts[$this->defaultSort];
+        }
+    }
+
+    /**
      * Whether the cell of column $id is rendered — false only for a column the user's choice
-     * hides. An id the list does not declare answers true: a typo in a row template shows a cell
-     * too many (visible at once), never hides one.
+     * hides, or one off by default that no choice shows. An id the list does not declare answers
+     * true: a typo in a row template shows a cell too many (visible at once), never hides one.
      */
     public function shows(string $id): bool
     {

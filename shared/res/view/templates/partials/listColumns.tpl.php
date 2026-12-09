@@ -16,12 +16,14 @@
  *     cell such as the «Aktiv» switch (table rule 5b) — a titled column with neither an id nor
  *     `fixed` (an opted-in list gives every DATA column one of the two, listing.md);
  *   - `offered[]` names every choosable id of this view, so the endpoint keeps the hidden ids of
- *     another view of the same list; `sorted` the column the list is sorted by — hidden now, the
- *     sort ends with it;
+ *     another view of the same list; `optional[]` the offered columns OFF BY DEFAULT
+ *     (`Column::$offByDefault` — a tick stores them as shown); `sorted` the column the list is
+ *     sorted by — hidden now, the sort ends with it;
  *   - the muted last line only while NO choice is stored and the list drops columns by width;
  *     everything else is in the help (`Backend/Guide/lists.help`, «Spalten wählen»).
  *
- * While the choice hides something the button reads «Spalten (9 von 11)». Renders NOTHING for a
+ * While columns are hidden — by the choice, or columns off by default without one — the button
+ * reads «Spalten (9 von 11)», so a list with optional columns tells that it has more. Renders NOTHING for a
  * list with fewer than three choosable columns (table rule 7's exception). The form is a sibling of
  * the list's search form, never inside another form. A kernel partial, namespace `Z77\Shared`; the
  * classes are module-backend's `_list.scss` (`.be-list__columns`).
@@ -57,7 +59,7 @@ $return = $action . ($query !== '' ? '?' . $query : '');
 $pop    = $definition->id . '-columns';
 ?>
 <div class="be-list__columns">
-    <button type="button" class="be-list__columns-button" popovertarget="<?= e($pop) ?>" title="Spalten wählen"><?= $chosen && $shown < count($titled) ? 'Spalten (' . $shown . ' von ' . count($titled) . ')' : 'Spalten' ?> <span aria-hidden="true">▾</span></button>
+    <button type="button" class="be-list__columns-button" popovertarget="<?= e($pop) ?>" title="Spalten wählen"><?= $shown < count($titled) ? 'Spalten (' . $shown . ' von ' . count($titled) . ')' : 'Spalten' ?> <span aria-hidden="true">▾</span></button>
     <div class="be-list__columns-pop" id="<?= e($pop) ?>" popover role="dialog" aria-labelledby="<?= e($pop) ?>-title">
         <form method="post" action="<?= e(ColumnChoice::ENDPOINT) ?>">
             <?= $this->partial('partials/csrfField', [], 'Z77\Shared') ?>
@@ -68,6 +70,9 @@ $pop    = $definition->id . '-columns';
             <?php endif; ?>
             <?php foreach ($choosable as $column): ?>
             <input type="hidden" name="offered[]" value="<?= e((string) $column->id) ?>">
+            <?php if ($column->offByDefault): ?>
+            <input type="hidden" name="optional[]" value="<?= e((string) $column->id) ?>">
+            <?php endif; ?>
             <?php endforeach; ?>
             <p class="be-list__columns-title" id="<?= e($pop) ?>-title">Spalten</p>
             <div class="be-list__columns-actions">

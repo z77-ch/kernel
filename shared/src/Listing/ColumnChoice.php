@@ -25,35 +25,59 @@ final class ColumnChoice
 
     /**
      * $definition with the signed-in backend user's stored choice applied
-     * ({@see ListDefinition::withHidden()}); unchanged without a user service (a stateless route,
-     * a harness), without a signed-in backend user, or without a choice.
+     * ({@see ListDefinition::withHidden()} — the hidden ids, and the columns off by default the
+     * choice shows); unchanged without a user service (a stateless route, a harness), without a
+     * signed-in backend user, or without a choice (the default set: a column off by default stays
+     * hidden).
      */
     public static function apply(ListDefinition $definition): ListDefinition
     {
         if (!DI::getInstance()->has('CurrentUserService')) {
             return $definition;
         }
-        $hidden = DI::getCurrentUserService()->getPreferences()->hiddenListColumns($definition->id);
+        $preferences = DI::getCurrentUserService()->getPreferences();
+        $hidden      = $preferences->hiddenListColumns($definition->id);
 
-        return $hidden === null ? $definition : $definition->withHidden($hidden);
+        return $hidden === null ? $definition : $definition->withHidden($hidden, $preferences->shownListColumns($definition->id));
     }
 
     /**
-     * The new hidden set: (stored − offered) ∪ (offered − show). The ids of columns that exist only
-     * in another view of the same list (not offered by the rendered view) are kept that way. An id
-     * in $show that was not offered changes nothing.
+     * The new hidden set: (stored − offered) ∪ ((offered − optional) − show). The ids of columns
+     * that exist only in another view of the same list (not offered by the rendered view) are kept
+     * that way. An id in $show that was not offered changes nothing. A column off by default
+     * ($optional) is never stored as hidden — unticked it is simply not shown ({@see mergeShown()}).
      *
-     * @param list<string>|null $stored  the hidden ids stored so far (null = no choice)
-     * @param list<string>      $offered every choosable id of the rendered view
-     * @param list<string>      $show    the ticked ones
+     * @param list<string>|null $stored   the hidden ids stored so far (null = no choice)
+     * @param list<string>      $offered  every choosable id of the rendered view
+     * @param list<string>      $show     the ticked ones
+     * @param list<string>      $optional the offered ids of columns off by default
      * @return list<string>
      */
-    public static function merge(?array $stored, array $offered, array $show): array
+    public static function merge(?array $stored, array $offered, array $show, array $optional = []): array
     {
         $keep = array_filter($stored ?? [], static fn(string $id) => !in_array($id, $offered, true));
-        $hide = array_filter($offered, static fn(string $id) => !in_array($id, $show, true));
+        $hide = array_filter($offered, static fn(string $id) => !in_array($id, $show, true) && !in_array($id, $optional, true));
 
         return array_values(array_unique([...$keep, ...$hide]));
+    }
+
+    /**
+     * The new SHOWN set of the columns off by default: (stored − offered) ∪ (optional ∩ show) — a
+     * ticked optional column of the rendered view is shown, an unticked one is not, another view's
+     * stay as stored.
+     *
+     * @param list<string> $stored   the shown ids stored so far
+     * @param list<string> $offered  every choosable id of the rendered view
+     * @param list<string> $show     the ticked ones
+     * @param list<string> $optional the offered ids of columns off by default
+     * @return list<string>
+     */
+    public static function mergeShown(array $stored, array $offered, array $show, array $optional): array
+    {
+        $keep = array_filter($stored, static fn(string $id) => !in_array($id, $offered, true));
+        $show = array_filter($optional, static fn(string $id) => in_array($id, $offered, true) && in_array($id, $show, true));
+
+        return array_values(array_unique([...$keep, ...$show]));
     }
 
     /**

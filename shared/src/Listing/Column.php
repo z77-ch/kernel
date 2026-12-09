@@ -33,6 +33,12 @@ namespace Z77\Shared\Listing;
  * none. `fixed` keeps a titled column always shown (the column that identifies the row —
  * the name, the number of a document). A column is CHOOSABLE when it has an id, is no slot
  * and is not fixed ({@see isChoosable()}); the user's choice stores the ids it hides.
+ *
+ * `offByDefault` (owner 2026-12-09, the first users the contact list's «Gruppen» and the
+ * «Kundennr.» a role module contributes) makes a choosable column part of the list but NOT of its
+ * default set: without a stored choice it is hidden, «Spalten» offers it unticked, and a user who
+ * ticks it has it stored as SHOWN (`UserPreferences` `list_columns_shown`) — the hidden-only
+ * storage would otherwise show it to every user who chose anything before it existed.
  */
 final class Column
 {
@@ -55,6 +61,7 @@ final class Column
         public readonly ?string $checkForm = null,
         public readonly ?string $id = null,
         public readonly bool $fixed = false,
+        public readonly bool $offByDefault = false,
     ) {
         if ($key !== null && !preg_match(self::KEY, $key)) {
             throw new \InvalidArgumentException("A search field is named f_<name> — '{$key}' is not");
@@ -68,6 +75,9 @@ final class Column
         if (trim($width) === '') {
             throw new \InvalidArgumentException('A column needs a grid track');
         }
+        if ($offByDefault && ($id === null || $fixed)) {
+            throw new \InvalidArgumentException("A column off by default must be choosable — an id, not fixed ('{$label}' is not)");
+        }
     }
 
     /**
@@ -75,25 +85,25 @@ final class Column
      * the typed value ({@see Parsers}); null keeps the text as typed. The
      * sort's FIRST direction: descending for numbers, dates and amounts
      * (newest / largest first), ascending for names. Its chooser id is its key;
-     * `fixed: true` keeps it always shown.
+     * `fixed: true` keeps it always shown, `offByDefault: true` leaves it out of the default set.
      */
-    public static function search(string $key, string $label, string $width, ?string $sort = null, ?\Closure $parser = null, bool $numeric = false, ?string $priority = null, bool $descendingFirst = false, ?string $inputMode = null, bool $fixed = false): self
+    public static function search(string $key, string $label, string $width, ?string $sort = null, ?\Closure $parser = null, bool $numeric = false, ?string $priority = null, bool $descendingFirst = false, ?string $inputMode = null, bool $fixed = false, bool $offByDefault = false): self
     {
-        return new self($key, $label, $sort, $width, $numeric, $priority, $parser, $inputMode, $descendingFirst, null, null, $key, $fixed);
+        return new self($key, $label, $sort, $width, $numeric, $priority, $parser, $inputMode, $descendingFirst, null, null, $key, $fixed, $offByDefault);
     }
 
     /**
      * A column with a title, sorting optional, no search. `id` makes it known to the
      * column chooser (not `f_…` — that is a search key's shape); `fixed: true` keeps it
-     * always shown.
+     * always shown, `offByDefault: true` leaves it out of the default set.
      */
-    public static function plain(string $label, string $width, ?string $sort = null, bool $numeric = false, ?string $priority = null, bool $descendingFirst = false, ?string $id = null, bool $fixed = false): self
+    public static function plain(string $label, string $width, ?string $sort = null, bool $numeric = false, ?string $priority = null, bool $descendingFirst = false, ?string $id = null, bool $fixed = false, bool $offByDefault = false): self
     {
         if ($id !== null && str_starts_with($id, 'f_')) {
             throw new \InvalidArgumentException("A plain column's id is not shaped like a search field — '{$id}' is");
         }
 
-        return new self(null, $label, $sort, $width, $numeric, $priority, null, null, $descendingFirst, null, null, $id, $fixed);
+        return new self(null, $label, $sort, $width, $numeric, $priority, null, null, $descendingFirst, null, null, $id, $fixed, $offByDefault);
     }
 
     /** A cell without a title — the state icon, a checkbox, a row action. */

@@ -46,6 +46,17 @@ final class UserPreferences
      */
     private array $listColumns = [];
 
+    /**
+     * The other half of a column choice: list id → the ids of columns declared OFF BY DEFAULT
+     * (`Column::$offByDefault`) the user SHOWS — the deviation of such a column is «shown», so it is
+     * stored as shown; hidden-only storage would show a new optional column to every user who chose
+     * anything before it existed. Only beside a choice in {@see $listColumns} (no key there = no
+     * choice, and nothing here); an empty set is not stored.
+     *
+     * @var array<string, list<string>>
+     */
+    private array $listColumnsShown = [];
+
     /** At most this many lists carry a choice — a further one is refused, nothing is evicted. */
     public const LIST_COLUMNS_MAX_LISTS = 100;
 
@@ -75,6 +86,14 @@ final class UserPreferences
                 $this->listColumns[$listId] = array_slice(self::columnIds($ids), 0, self::LIST_COLUMNS_MAX_IDS);
             }
         }
+        foreach ((array) ($data['list_columns_shown'] ?? []) as $listId => $ids) {
+            if (is_string($listId) && isset($this->listColumns[$listId]) && is_array($ids)) {
+                $shown = array_slice(self::columnIds($ids), 0, self::LIST_COLUMNS_MAX_IDS);
+                if ($shown !== []) {
+                    $this->listColumnsShown[$listId] = $shown;
+                }
+            }
+        }
     }
 
     public function getPalette(): string  { return $this->palette; }
@@ -95,6 +114,12 @@ final class UserPreferences
     public function hiddenListColumns(string $listId): ?array
     {
         return $this->listColumns[$listId] ?? null;
+    }
+
+    /** @return list<string> the ids of columns off by default the choice of list $listId shows ([] = none, or no choice) */
+    public function shownListColumns(string $listId): array
+    {
+        return $this->listColumnsShown[$listId] ?? [];
     }
 
     public function setPalette(string $palette): void  { $this->palette   = $palette; }
@@ -137,34 +162,42 @@ final class UserPreferences
 
     /**
      * Stores the user's column choice of list $listId: the ids it hides (`[]` = everything shown),
-     * or null = no choice («Standard wiederherstellen»). Refuses a list id that is not kebab-case, a
-     * column id off its shape, more than {@see LIST_COLUMNS_MAX_IDS} ids and a list beyond
+     * or null = no choice («Standard wiederherstellen» — the shown set goes with it); $shown the ids
+     * of columns off by default it shows. Refuses a list id that is not kebab-case, a column id off
+     * its shape, more than {@see LIST_COLUMNS_MAX_IDS} ids in either set and a list beyond
      * {@see LIST_COLUMNS_MAX_LISTS} (\InvalidArgumentException) — nothing is changed then.
      *
      * @param list<string>|null $ids
+     * @param list<string>      $shown
      */
-    public function setHiddenListColumns(string $listId, ?array $ids): void
+    public function setHiddenListColumns(string $listId, ?array $ids, array $shown = []): void
     {
         if (!preg_match(self::LIST_ID, $listId)) {
             throw new \InvalidArgumentException("A list id is kebab-case — '{$listId}' is not");
         }
         if ($ids === null) {
-            unset($this->listColumns[$listId]);
+            unset($this->listColumns[$listId], $this->listColumnsShown[$listId]);
             return;
         }
-        foreach ($ids as $id) {
+        foreach ([...$ids, ...$shown] as $id) {
             if (!is_string($id) || !preg_match(Column::ID, $id)) {
                 throw new \InvalidArgumentException('A column id is [a-z][a-z0-9_], at most 40 characters');
             }
         }
-        $clean = self::columnIds($ids);
-        if (count($clean) > self::LIST_COLUMNS_MAX_IDS) {
-            throw new \InvalidArgumentException('At most ' . self::LIST_COLUMNS_MAX_IDS . ' hidden columns per list');
+        $clean      = self::columnIds($ids);
+        $cleanShown = self::columnIds($shown);
+        if (count($clean) > self::LIST_COLUMNS_MAX_IDS || count($cleanShown) > self::LIST_COLUMNS_MAX_IDS) {
+            throw new \InvalidArgumentException('At most ' . self::LIST_COLUMNS_MAX_IDS . ' hidden (or shown) columns per list');
         }
         if (!isset($this->listColumns[$listId]) && count($this->listColumns) >= self::LIST_COLUMNS_MAX_LISTS) {
             throw new \InvalidArgumentException('At most ' . self::LIST_COLUMNS_MAX_LISTS . ' lists with a column choice');
         }
         $this->listColumns[$listId] = $clean;
+        if ($cleanShown === []) {
+            unset($this->listColumnsShown[$listId]);
+        } else {
+            $this->listColumnsShown[$listId] = $cleanShown;
+        }
     }
 
     /**
@@ -192,6 +225,9 @@ final class UserPreferences
         // Written whenever a choice exists — or the next appearance save would drop every choice.
         if ($this->listColumns !== []) {
             $data['list_columns'] = $this->listColumns;
+        }
+        if ($this->listColumnsShown !== []) {
+            $data['list_columns_shown'] = $this->listColumnsShown;
         }
         return $data;
     }
