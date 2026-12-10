@@ -24,7 +24,8 @@
  *   [data-fill-url="<url>"]       a choice fills fields of its [data-fill-scope] (see «fill»)
  *   [data-rows="<prefix>"]        rows to add, remove, drag and indent — [data-row], [data-row-grip],
  *                                 [data-row-indent], [data-row-no], [data-row-remove],
- *                                 template[data-row-template], [data-row-add], [data-rows-enter] (see «rows»)
+ *                                 template[data-row-template], [data-row-add], [data-rows-enter],
+ *                                 [data-rows-post] — a box that saves its order itself (see «rows»)
  *   textarea[data-autosize]       grows with its text; ="title" shows the first line as a title (see «autosize»)
  *   [data-sum]                    a live total of the lines inside it, display only (see «line sums»)
  *   select[data-rate-schedule-ref] its options' rates follow a date field of the form (see «dated rates»)
@@ -2887,9 +2888,23 @@ _Z77.core.dirty = (function () {
  *                                 Enter as a line break; Enter with Shift / Ctrl / Alt / Meta in a
  *                                 one-line field only does not submit (no move, no row); an IME
  *                                 composition is left to the browser
+ *   [data-rows-post="<url>"]      optional, on the container: the order SAVES ITSELF (first user: the
+ *                                 cards of Webseiten › Inhalte, owner 2026-12-10; `partials/cardList`).
+ *                                 Each [data-row] carries `data-row-key`. A drag that ends inside the
+ *                                 container, or an Alt+↑ / Alt+↓, POSTs {key, to, place} to <url> —
+ *                                 the moved row's key, the key of its new neighbour and `after` (the
+ *                                 row above) or `before` (the row below, when it is first). The server
+ *                                 checks the move and answers with commands (the container drawn
+ *                                 anew); a refusal or a network error puts the rows back. Released
+ *                                 OUTSIDE the container the rows go back and nothing is sent; while
+ *                                 the pointer is outside the container carries `data-rows-outside`
+ *                                 (CSS: the not-allowed cursor) and the rows stand still. One move at
+ *                                 a time (busy guard on the container). No field renumbering, no
+ *                                 `input` event — a saved order is no unsaved work
  * After every change the container fires a bubbling `input` event: «dirty forms» and «line sums»
  * follow — a move IS a change (the names carry the index), moved back the form is clean again.
- * Rows being dragged carry `data-row-dragging`. A control in a disabled fieldset does nothing.
+ * Rows being dragged carry `data-row-dragging`. Esc during a drag puts the rows back where the
+ * drag started. A control in a disabled fieldset does nothing.
  */
 _Z77.core.rows = (function () {
     var _seq = 0;
@@ -2971,6 +2986,35 @@ _Z77.core.rows = (function () {
     function _changed(box) {
         _renumber(box);
         box.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+
+    /* The rows back in `order` (a list of rows taken before the move) — a cancelled drag, a
+     * refused move. The focus stays where it was. */
+    function _restore(box, order) {
+        if (!box.isConnected) return;
+        var rows = _rows(box);
+        if (!rows.length) return;
+        var focused = document.activeElement;
+        var anchor = rows[rows.length - 1].nextSibling;
+        order.forEach(function (row) { if (row.parentNode === box) box.insertBefore(row, anchor); });
+        if (focused && focused !== document.activeElement && focused.isConnected) focused.focus({ preventScroll: true });
+    }
+
+    /* [data-rows-post]: saves `row` at its new place — after the row above it, else before the row
+     * below. The answer's commands draw the box anew; a refusal puts the rows back in `order`. */
+    function _post(box, row, order) {
+        var rows = _rows(box), i = rows.indexOf(row);
+        var to = rows[i - 1] || rows[i + 1];
+        var key = row.getAttribute('data-row-key');
+        if (!key || !to || !to.getAttribute('data-row-key')) { _restore(box, order); return; }
+        var data = { key: key, to: to.getAttribute('data-row-key'), place: rows[i - 1] ? 'after' : 'before' };
+        var win = _Z77.core.windows.of(box);
+        var ctx = win ? { window: win.getAttribute('data-z77-window') } : undefined;
+        _Z77.core.busy.guard(box, null, function () {
+            return _Z77.core.fetch.post(box.getAttribute('data-rows-post'), data, ctx).then(function (env) {
+                if (!env || env.status !== 'success') _restore(box, order);
+            });
+        });
     }
 
     function _add(button) {
@@ -3063,29 +3107,65 @@ _Z77.core.rows = (function () {
         var row = grip.closest('[data-row]');
         var box = row && row.parentNode;
         if (!box || !box.hasAttribute('data-rows')) return;
-        var moved = false;
+        var post = box.hasAttribute('data-rows-post');
+        if (post && _Z77.core.busy.isBusy(box)) return;   // the last move is still on its way
+        var order = _rows(box), moved = false, outside = false;
         var mark = function (on) {
             var rows = _rows(box);
             _unit(rows, rows.indexOf(row)).forEach(function (el) { el.toggleAttribute('data-row-dragging', on); });
         };
         var move = function (ev) {
+            if (post) {
+                // Over another card (or anywhere outside the box): no move, the not-allowed cursor.
+                var b = box.getBoundingClientRect();
+                outside = ev.clientX < b.left || ev.clientX > b.right || ev.clientY < b.top || ev.clientY > b.bottom;
+                box.toggleAttribute('data-rows-outside', outside);
+                if (outside) return;
+            }
             var rows = _rows(box), i = rows.indexOf(row);
             var above = _above(rows, i), below = _below(rows, i);
             if (above.length && ev.clientY < _middle(above)) moved = _step(row, -1) || moved;
             else if (below.length && ev.clientY > _middle(below)) moved = _step(row, 1) || moved;
         };
-        var end = function () {
+        var stop = function () {
             grip.removeEventListener('pointermove', move);
             grip.removeEventListener('pointerup', end);
-            grip.removeEventListener('pointercancel', end);
+            grip.removeEventListener('pointercancel', lost);
+            document.removeEventListener('keydown', esc, true);
             mark(false);
-            if (moved) _changed(box);
+            box.removeAttribute('data-rows-outside');
+        };
+        var end = function () {
+            stop();
+            if (!moved) return;
+            if (!post) { _changed(box); return; }
+            if (outside) { _restore(box, order); return; }
+            _post(box, row, order);
+        };
+        // Esc: the rows go back where the drag started.
+        var cancel = function () {
+            stop();
+            if (!moved) return;
+            _restore(box, order);
+            if (!post) _changed(box);
+        };
+        // The browser took the pointer (a scroll): a form keeps what was arranged so far (as before
+        // 2026-12-10), a box that saves its order sends nothing and puts the rows back.
+        var lost = function () { if (post) cancel(); else end(); };
+        // Capture: Esc ends the drag before a window or a dialog under it sees the key.
+        var esc = function (ev) {
+            if (ev.key !== 'Escape') return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            if (grip.hasPointerCapture && grip.hasPointerCapture(e.pointerId)) grip.releasePointerCapture(e.pointerId);
+            cancel();
         };
         grip.setPointerCapture(e.pointerId);
         mark(true);
         grip.addEventListener('pointermove', move);
         grip.addEventListener('pointerup', end);
-        grip.addEventListener('pointercancel', end);
+        grip.addEventListener('pointercancel', lost);
+        document.addEventListener('keydown', esc, true);
     }
 
     /* Reveals the grips (rendered `hidden`, so a page without the script shows no dead control). */
@@ -3116,7 +3196,12 @@ _Z77.core.rows = (function () {
             var row = grip && !grip.matches(':disabled') ? grip.closest('[data-row]') : null;
             if (!row || !row.parentNode.hasAttribute('data-rows')) return;
             e.preventDefault();
-            if (_step(row, e.key === 'ArrowUp' ? -1 : 1)) { _changed(row.parentNode); grip.focus(); }
+            var box = row.parentNode, post = box.hasAttribute('data-rows-post');
+            if (post && _Z77.core.busy.isBusy(box)) return;   // the last move is still on its way
+            var order = _rows(box);
+            if (!_step(row, e.key === 'ArrowUp' ? -1 : 1)) return;
+            if (post) _post(box, row, order); else _changed(box);
+            grip.focus();
         });
         document.addEventListener('keydown', _enter);
         document.addEventListener('change', function (e) {

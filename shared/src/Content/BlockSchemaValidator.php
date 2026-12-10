@@ -386,6 +386,49 @@ final class BlockSchemaValidator
         return array_values(array_unique($ids));
     }
 
+    /**
+     * $blocks with every `bool` field — top level and inside object-list rows — as a real bool
+     * (the reading of {@see normalize()}: a bool stays, a scalar goes through
+     * FILTER_VALIDATE_BOOLEAN, anything else is false). What a content save stores: the editor
+     * posts true / false, but the server does not take a client's type on trust (Rule 7; FW-13,
+     * a list row's switch once arrived as "on"). Only the bools change — every other key and
+     * value, a key the post left out and a block without a schema stay as they are.
+     *
+     * @param list<mixed>                               $blocks
+     * @param array<string, list<array<string, mixed>>> $schemas type ⇒ field descriptors
+     * @return list<mixed>
+     */
+    public static function normalizeBools(array $blocks, array $schemas): array
+    {
+        $walk = static function (array $fields, array $values) use (&$walk): array {
+            foreach ($fields as $field) {
+                $key  = (string)($field['key'] ?? '');
+                $kind = (string)($field['kind'] ?? 'text');
+                if ($key === '' || !array_key_exists($key, $values)) {
+                    continue;
+                }
+                if ($kind === 'bool') {
+                    $values[$key] = self::normalizeValue($field, $values[$key]);
+                } elseif ($kind === 'list' && is_array($field['item'] ?? null) && is_array($values[$key])) {
+                    foreach ($values[$key] as $i => $row) {
+                        if (is_array($row)) {
+                            $values[$key][$i] = $walk($field['item'], $row);
+                        }
+                    }
+                }
+            }
+
+            return $values;
+        };
+        foreach ($blocks as $i => $block) {
+            if (is_array($block) && is_string($block['type'] ?? null) && isset($schemas[$block['type']])) {
+                $blocks[$i] = $walk($schemas[$block['type']], $block);
+            }
+        }
+
+        return $blocks;
+    }
+
     /** Same gate as a link target: site-relative (not //), http(s), mailto. */
     private function safeUrl(string $url): bool
     {

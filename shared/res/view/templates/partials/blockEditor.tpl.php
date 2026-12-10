@@ -103,7 +103,8 @@ $ceDocument = function (array $f, mixed $value, string $bfAttr) use ($documents,
 
 // One scalar input (text | textarea | url | select | multiselect | date | bool | document).
 // $bfAttr is the data-attribute the editor JS reads ('data-bf' for top-level, 'data-bf-sub'
-// inside an object list row). Sub-fields are read as plain strings, a multiselect as a list.
+// inside an object list row). Both are read the same way (editor.js `readValue()`): a bool as
+// its checked state, a multiselect as a list, anything else as the input's string.
 $ceInput = function (array $f, mixed $value, string $bfAttr) use ($ceHint, $ceDocument, $documents): string {
     $key   = (string)($f['key'] ?? '');
     $kind  = (string)($f['kind'] ?? 'text');

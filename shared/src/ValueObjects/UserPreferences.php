@@ -1,6 +1,7 @@
 <?php
 namespace Z77\Shared\ValueObjects;
 
+use Z77\Shared\Listing\CardList;
 use Z77\Shared\Listing\Column;
 
 final class UserPreferences
@@ -57,6 +58,16 @@ final class UserPreferences
      */
     private array $listColumnsShown = [];
 
+    /**
+     * The card list's folding (`Z77\Shared\Listing\CardList`, owner 2026-12-10, board
+     * «Inhalte-Karten» K11): list id → the card keys the user keeps FOLDED — deviation-only (an
+     * open card is no entry; a list without a folded card is no key). Inert strings of a checked
+     * shape; a card key no longer rendered is simply never asked for.
+     *
+     * @var array<string, list<string>>
+     */
+    private array $cardFolds = [];
+
     /** At most this many lists carry a choice — a further one is refused, nothing is evicted. */
     public const LIST_COLUMNS_MAX_LISTS = 100;
 
@@ -84,6 +95,17 @@ final class UserPreferences
             }
             if (is_string($listId) && preg_match(self::LIST_ID, $listId) && is_array($ids)) {
                 $this->listColumns[$listId] = array_slice(self::columnIds($ids), 0, self::LIST_COLUMNS_MAX_IDS);
+            }
+        }
+        foreach ((array) ($data['card_folds'] ?? []) as $listId => $cards) {
+            if (count($this->cardFolds) >= self::LIST_COLUMNS_MAX_LISTS) {
+                break;
+            }
+            if (is_string($listId) && preg_match(self::LIST_ID, $listId) && is_array($cards)) {
+                $keys = array_slice(self::cardKeys($cards), 0, self::LIST_COLUMNS_MAX_IDS);
+                if ($keys !== []) {
+                    $this->cardFolds[$listId] = $keys;
+                }
             }
         }
         foreach ((array) ($data['list_columns_shown'] ?? []) as $listId => $ids) {
@@ -120,6 +142,43 @@ final class UserPreferences
     public function shownListColumns(string $listId): array
     {
         return $this->listColumnsShown[$listId] ?? [];
+    }
+
+    /** @return list<string> the card keys folded in card list $listId ([] = every card open) */
+    public function foldedCards(string $listId): array
+    {
+        return $this->cardFolds[$listId] ?? [];
+    }
+
+    /**
+     * Folds or opens card $card of card list $listId. Refuses a list id that is not kebab-case, a
+     * card key off `CardList::CARD_KEY`, more than {@see LIST_COLUMNS_MAX_IDS} folded cards in a
+     * list and a list beyond {@see LIST_COLUMNS_MAX_LISTS} (\InvalidArgumentException) — nothing
+     * is changed then. Opening the last folded card of a list removes the list's key.
+     */
+    public function setCardFolded(string $listId, string $card, bool $folded): void
+    {
+        if (!preg_match(self::LIST_ID, $listId)) {
+            throw new \InvalidArgumentException("A list id is kebab-case — '{$listId}' is not");
+        }
+        if (!preg_match(CardList::CARD_KEY, $card)) {
+            throw new \InvalidArgumentException('A card key is a group key or «~»');
+        }
+        $keys = array_values(array_filter($this->cardFolds[$listId] ?? [], static fn(string $k): bool => $k !== $card));
+        if ($folded) {
+            $keys[] = $card;
+        }
+        if (count($keys) > self::LIST_COLUMNS_MAX_IDS) {
+            throw new \InvalidArgumentException('At most ' . self::LIST_COLUMNS_MAX_IDS . ' folded cards per list');
+        }
+        if ($keys !== [] && !isset($this->cardFolds[$listId]) && count($this->cardFolds) >= self::LIST_COLUMNS_MAX_LISTS) {
+            throw new \InvalidArgumentException('At most ' . self::LIST_COLUMNS_MAX_LISTS . ' lists with folded cards');
+        }
+        if ($keys === []) {
+            unset($this->cardFolds[$listId]);
+        } else {
+            $this->cardFolds[$listId] = $keys;
+        }
     }
 
     public function setPalette(string $palette): void  { $this->palette   = $palette; }
@@ -209,6 +268,15 @@ final class UserPreferences
         return array_values(array_unique(array_filter($ids, static fn($id) => is_string($id) && preg_match(Column::ID, $id) === 1)));
     }
 
+    /**
+     * @param array<mixed> $cards
+     * @return list<string> the card keys of the right shape, each once, in their order
+     */
+    private static function cardKeys(array $cards): array
+    {
+        return array_values(array_unique(array_filter($cards, static fn($k) => is_string($k) && preg_match(CardList::CARD_KEY, $k) === 1)));
+    }
+
     public function toArray(): array
     {
         $data = [
@@ -228,6 +296,9 @@ final class UserPreferences
         }
         if ($this->listColumnsShown !== []) {
             $data['list_columns_shown'] = $this->listColumnsShown;
+        }
+        if ($this->cardFolds !== []) {
+            $data['card_folds'] = $this->cardFolds;
         }
         return $data;
     }

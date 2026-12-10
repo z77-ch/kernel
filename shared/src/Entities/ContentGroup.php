@@ -18,9 +18,20 @@ use Z77\Shared\Traits\ArrayMappable;
  * restore, publish or variant copy touches it.
  *
  * `group` is the KEY of one entry of the configured list `backendConfig['contentGroups']`
- * (key → label; a project overrides the list). No record = no group: setting «ohne Gruppe»
- * deletes the record. Ordering only — the frontend never reads it (no invalidatesCache).
- * Read and written through {@see \Z77\Shared\Services\ContentGroupService}.
+ * (key → label; a project overrides the list); '' = «ohne Gruppe».
+ *
+ * `position` is the content's place inside its group's card (owner 2026-12-10, board
+ * «Inhalte-Karten» K13): ONE order per website, not per language — kept here, next to the
+ * group, for the same reason the group is (a field on every language document would be a copy
+ * per file). 0 = no position yet: such contents stand FIRST in their card, by title (the order
+ * before 2026-12-10 — files written before carry no `position` and read as 0); a content with a
+ * position follows by position. A new content and a content whose group changed get the next
+ * position of their group (the END of its card, K15); the first move in a card writes every
+ * member's position densely (1…n). A record may therefore exist with group '' (a content placed
+ * in «Ohne Gruppe»); no record = no group, no position.
+ *
+ * Ordering only — the frontend never reads it (no invalidatesCache). Read and written through
+ * {@see \Z77\Shared\Services\ContentGroupService}.
  */
 #[Entity('file', 'content_groups', perRecord: true, keyBy: ['slug'])]
 class ContentGroup
@@ -42,9 +53,15 @@ class ContentGroup
     #[Clean('ident')]
     private string $group = '';
 
-    public function getSlug(): string  { return $this->slug; }
-    public function getGroup(): string { return $this->group; }
+    /** The place inside the group's card (1…n); 0 = none yet (sorted by title, first). */
+    #[Clean('int')]
+    private int $position = 0;
 
-    public function setSlug(string $slug): void   { $this->slug = $slug; }
-    public function setGroup(string $group): void { $this->group = $group; }
+    public function getSlug(): string   { return $this->slug; }
+    public function getGroup(): string  { return $this->group; }
+    public function getPosition(): int  { return $this->position; }
+
+    public function setSlug(string $slug): void        { $this->slug = $slug; }
+    public function setGroup(string $group): void      { $this->group = $group; }
+    public function setPosition(int $position): void   { $this->position = max(0, $position); }
 }
