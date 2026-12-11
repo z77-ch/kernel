@@ -927,6 +927,19 @@ _Z77.core.fetch = (function () {
         return (u.protocol === 'http:' || u.protocol === 'https:') ? u : null;
     }
 
+    /* A fetch region or a window that failed to load falls back to a plain page load of the
+     * address it asked for — an address from the page markup or a command. Checked as a
+     * redirect is (Rule 7): http(s), absolute or relative, navigates; any other scheme
+     * (`javascript:`, `data:`) never does — the failure message shows instead. */
+    function navigateFallback(url) {
+        if (!_httpUrl(url, _SCHEME_BASE)) {
+            _Z77.core.message.show('error', _Z77.core.i18n.t('js.requestFailed', 'Anfrage fehlgeschlagen'));
+            return;
+        }
+        _Z77.core.pending.navigate();
+        window.location.href = url;
+    }
+
     /* ── default envelope handlers ─────────────────────────────────────── */
     registerEnvelopeHandler('flashes', function (items) {
         (items || []).forEach(function (m) { _Z77.core.flash.show(m.type, m.text); });
@@ -1258,6 +1271,7 @@ _Z77.core.fetch = (function () {
         extractEnvelope:         _extractEmbeddedEnvelope,
         handleEnvelope:          _handleEnvelope,
         unusable:                _unusable,
+        navigateFallback:        navigateFallback,
         registerEnvelopeHandler: registerEnvelopeHandler,
         registerCommand:         registerCommand
     };
@@ -1317,7 +1331,7 @@ _Z77.core.region = (function () {
         function fail() {
             release();
             if (host) _Z77.core.message.show('error', _Z77.core.i18n.t('js.requestFailed', 'Anfrage fehlgeschlagen'));
-            else { _Z77.core.pending.navigate(); window.location.href = url; }
+            else _Z77.core.fetch.navigateFallback(url);
         }
         var ticket = (_latest[name] || 0) + 1;
         _latest[name] = ticket;
@@ -1774,7 +1788,7 @@ _Z77.core.windows = (function () {
             front(win);
             _focusIn(win);
             return win;
-        }).catch(function () { _Z77.core.pending.navigate(); window.location.href = url; });
+        }).catch(function () { _Z77.core.fetch.navigateFallback(url); });
     }
 
     /* A window around content the CLIENT already holds — a node, not a controller's answer (first
