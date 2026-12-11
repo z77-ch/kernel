@@ -18,6 +18,8 @@
  *     container with `data-rows-post` — a row dragged by its grip (or Alt+↑ / Alt+↓) posts
  *     `{key, to, place}` there; the grip's track leads the table, the head has an empty cell for
  *     it. No grip during a search and on a phone (`_card-list.scss`) — and then no empty slot.
+ *     The table takes NOT the list's drop stages (`be-list__table--drop`, 40rem / 28rem) but the
+ *     card table's own phone stage (`_card-list.scss`, owner 2026-12-11: four cards side by side).
  *
  * @var \Z77\Shared\Listing\ListDefinition $definition
  * @var \Z77\Shared\Listing\ListState $state
@@ -59,7 +61,7 @@ $new       = $card['new'] ?? null;
     <?php if ($count > 0): ?>
     <div class="be-tile__body" id="<?= e($bodyId) ?>">
         <div class="be-list__frame">
-            <div class="be-list__table be-list__table--drop be-cards__table<?= $sortable ? ' be-cards__table--grip' : '' ?>" style="<?= e(CardList::style($definition, $sortable)) ?>"<?php if ($sortable): ?> data-rows="<?= e($listId) ?>" data-rows-post="<?= e($moveUrl) ?>"<?php endif; ?>>
+            <div class="be-list__table be-cards__table<?= $sortable ? ' be-cards__table--grip' : '' ?>" style="<?= e(CardList::style($definition, $sortable)) ?>"<?php if ($sortable): ?> data-rows="<?= e($listId) ?>" data-rows-post="<?= e($moveUrl) ?>"<?php endif; ?>>
                 <div class="be-list__head">
                     <?php if ($sortable): ?><span class="be-list__col be-cards__grip-cell" aria-label="Verschieben"></span><?php endif; ?>
                     <?php foreach ($definition->columns() as $column): ?>

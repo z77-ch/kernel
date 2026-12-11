@@ -9,8 +9,9 @@
  *   - the list's GET search form (`partials/listFind`) and ONE search pop-up per searching column
  *     (`partials/listFindPop`) — their magnifier buttons are hidden, every card's column head is a
  *     `<label for>` of them: one search over all cards (K7);
- *   - the grid (`.be-overview__tiles--cards`: two columns on a wide pane, one below; cards as high
- *     as their content, K1) of `partials/cardListCard`.
+ *   - the grid (`.be-overview__tiles--cards`: the dashboard's rule, up to four columns by width,
+ *     a card at least 22.75rem, one column on a phone; cards as high as their content, K1) of
+ *     `partials/cardListCard`.
  *
  * No JavaScript of its own: ordering is core.js «rows» (`data-rows-post`), folding a checkbox
  * (`data-fetch-toggle`, CSS without the script), searching the list's popovers. A kernel partial,
