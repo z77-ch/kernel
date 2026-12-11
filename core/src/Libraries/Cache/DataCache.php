@@ -34,6 +34,16 @@ namespace Z77\Core\Libraries\Cache;
  * matters — while a cron running on the staging release no longer wipes
  * production's pool. It requires the cron entry to go THROUGH `current`, which
  * release-structure.md makes binding for other reasons already.
+ *
+ * NO WRITE-BACK OF A STALE READ (CACHE-FLUSH-001): flush() runs at request end,
+ * long after the values were read. A request that read the DMS ACL index while
+ * another request revoked a grant (entity write → clearAllApcu()) would store
+ * the old index again, and the revoked right would live on for the TTL. So the
+ * pool carries a GENERATION (`{pool}::__generation`, a random token) that every
+ * clear() replaces FIRST; a request remembers the generation it started with,
+ * and flush() writes only while it is unchanged — and takes back what it wrote
+ * if the generation changed during the writes. A request that cleared the pool
+ * itself (its in-process tiers dropped with it) adopts the new generation.
  */
 class DataCache
 {
@@ -43,12 +53,17 @@ class DataCache
     private int $defaultTTL = 31536000; // 1 year
     private string $poolPrefix;
     private ?string $stampPath = null;
+    /** The pool generation this request's reads are based on; null = APCu off. */
+    private ?string $generation = null;
 
     public function __construct(?string $basePath = null)
     {
         $this->poolPrefix = self::poolPrefixFor(
             $basePath ?? (defined('ABS_BASE_PATH') ? ABS_BASE_PATH : '')
         );
+        // Before the first read: what this request reads from a source is
+        // based on the pool as it stands now.
+        $this->generation = $this->currentGeneration();
     }
 
     /**
@@ -137,15 +152,32 @@ class DataCache
      */
     public function flush(): void
     {
-        if (!self::apcuOn()) {
+        if (!self::apcuOn() || $this->toCache === []) {
             return;
         }
+        // Somebody cleared the pool since this request started reading: what it
+        // read may be what was just invalidated (a revoked ACL). Write nothing —
+        // the next request reads the source again (CACHE-FLUSH-001).
+        if (!$this->generationUnchanged()) {
+            $this->toCache = [];
+            return;
+        }
+        $written = [];
         foreach ($this->toCache as $key => $entry) {
             if (!isset($this->localCache[$key])) {
                 continue;
             }
             apcu_store($key, $this->localCache[$key], $entry['ttl'] ?? $this->defaultTTL);
+            $written[] = $key;
         }
+        // A clear() that ran DURING the writes replaced the generation before it
+        // listed the keys: a key written after its listing survived it — take it back.
+        if (!$this->generationUnchanged()) {
+            foreach ($written as $key) {
+                apcu_delete($key);
+            }
+        }
+        $this->toCache = [];
     }
 
     /**
@@ -154,12 +186,26 @@ class DataCache
      */
     public function clear(?string $classPrefix = null): void
     {
+        $this->wipe($classPrefix);
+    }
+
+    /**
+     * clear() — returning the new generation, for the callers that dropped their
+     * in-process tiers too and may therefore adopt it. The generation is replaced
+     * BEFORE the keys are listed, so a flush() racing this either sees the new
+     * generation or wrote a key this listing still finds (CACHE-FLUSH-001).
+     */
+    private function wipe(?string $classPrefix = null): ?string
+    {
         if (!self::apcuOn()) {
-            return;
+            return null;
         }
+        $generation = bin2hex(random_bytes(8));
+        apcu_store($this->generationKey(), $generation, 0);
+
         $info = apcu_cache_info();
         if (empty($info['cache_list'])) {
-            return;
+            return $generation;
         }
 
         $prefix = "{$this->poolPrefix}::";
@@ -169,10 +215,37 @@ class DataCache
 
         foreach ($info['cache_list'] as $entry) {
             $key = $entry['info'] ?? '';
-            if (str_starts_with($key, $prefix)) {
+            if ($key !== $this->generationKey() && str_starts_with($key, $prefix)) {
                 apcu_delete($key);
             }
         }
+        return $generation;
+    }
+
+    private function generationKey(): string
+    {
+        return "{$this->poolPrefix}::__generation";
+    }
+
+    /** The pool's generation now — one is created when the pool has none (fresh, evicted). */
+    private function currentGeneration(): ?string
+    {
+        if (!self::apcuOn()) {
+            return null;
+        }
+        $generation = apcu_fetch($this->generationKey(), $success);
+        if (!$success) {
+            // apcu_add(): two requests creating it at once agree on the first one.
+            apcu_add($this->generationKey(), bin2hex(random_bytes(8)), 0);
+            $generation = apcu_fetch($this->generationKey(), $success);
+        }
+        return $success ? (string) $generation : null;
+    }
+
+    private function generationUnchanged(): bool
+    {
+        $now = apcu_fetch($this->generationKey(), $success);
+        return $success && $this->generation !== null && (string) $now === $this->generation;
     }
 
     /**
@@ -221,7 +294,7 @@ class DataCache
         if ($success && (int) $known === $onDisk) {
             return;
         }
-        $this->clear();
+        $this->generation = $this->wipe();
         $this->localCache = [];
         $this->toCache    = [];
         apcu_store($this->stampKey(), $onDisk, 0);
@@ -262,7 +335,9 @@ class DataCache
      */
     public function clearAllApcu(): void
     {
-        $this->clear();
+        // Our in-process tiers go too, so what this request reads from now on is
+        // based on the new generation — it may write it back.
+        $this->generation = $this->wipe();
         $this->localCache = [];
         $this->toCache    = [];
         $this->touchStamp();

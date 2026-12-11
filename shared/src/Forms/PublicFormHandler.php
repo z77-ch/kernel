@@ -26,7 +26,8 @@ use Z77\Shared\GeoIp\CountryLookup;
  *   country blocked           → generic error, or the bot shape when the geo
  *                               guard runs silent ({@see self::withGeoGuard()})
  *   validation failed         → field errors + top banner, values kept
- *   rate limited              → generic error
+ *   rate limited              → generic error (the session limit, then the
+ *                               address limit with its daily cap — FORM-IP-001)
  *   send ok                   → recordSend + PRG
  *   send failed               → generic error (a transport/config problem must
  *                               never escalate to a 500 on a public form)
@@ -71,6 +72,9 @@ final class PublicFormHandler
     private int  $rateLimitPerHour = 3;
     private bool $rateLimitSilent  = false;
 
+    private int $ipPerHour = FormGuard::IP_PER_HOUR;
+    private int $ipPerDay  = FormGuard::IP_PER_DAY;
+
     private bool $geoGuard  = false;
     private bool $geoSilent = false;
 
@@ -79,6 +83,9 @@ final class PublicFormHandler
 
     /** @var array{0: ?string, 1: ?string}|null memoized [ip, country] */
     private ?array $origin = null;
+
+    /** @var array{0: ?string}|null memoized client address, read once per submit */
+    private ?array $clientIp = null;
 
     /** @var \Closure(string, PublicForm):void|null */
     private ?\Closure $observer = null;
@@ -126,6 +133,22 @@ final class PublicFormHandler
     {
         $this->rateLimitPerHour = $maxPerHour;
         $this->rateLimitSilent  = $silent;
+
+        return $this;
+    }
+
+    /**
+     * Adjusts the address limit (FORM-IP-001, {@see FormGuard::allowFromAddress()}): valid
+     * submits per client address (IPv6 per /64) and form, within a fixed hour and a fixed day,
+     * across sessions. Hitting it looks like hitting the session limit — the send error, or
+     * the bot shape under `withRateLimit(silent: true)`. Defaults: FormGuard::IP_PER_HOUR /
+     * IP_PER_DAY. A form behind which many people share one address (a member login in an
+     * office) raises it here; it is never switched off.
+     */
+    public function withIpLimit(int $perHour, int $perDay): self
+    {
+        $this->ipPerHour = max(1, $perHour);
+        $this->ipPerDay  = max(1, $perDay);
 
         return $this;
     }
@@ -199,7 +222,7 @@ final class PublicFormHandler
     public const OUTCOME_BOT = 'bot';
     /** Origin country is on the blocklist — nothing was sent. */
     public const OUTCOME_GEO = 'geo';
-    /** Over the per-session hourly limit — nothing was sent. */
+    /** Over the per-session hourly limit or the address limit — nothing was sent. */
     public const OUTCOME_LIMITED = 'limited';
     /** Field validation failed; the form is rendered again with errors. */
     public const OUTCOME_INVALID = 'invalid';
@@ -294,13 +317,6 @@ final class PublicFormHandler
      * log that shows a different country than the one the gate blocked on
      * is worse than none (review finding F4).
      *
-     * ⚠️ REMOTE_ADDR, never X-Forwarded-For or Client-IP: those are set by
-     * whoever sends the request — a country derived from them is whatever
-     * the sender wants it to be. Behind a real reverse proxy the trusted-
-     * header handling belongs HERE, deliberately (single call site); a
-     * `Request` client-ip seam is a separate kernel change (forms.md
-     * pending).
-     *
      * @return array{0: ?string, 1: ?string} [ip, country]
      */
     private function origin(): array
@@ -309,10 +325,27 @@ final class PublicFormHandler
             return $this->origin;
         }
 
-        $ip = trim((string) ($_SERVER['REMOTE_ADDR'] ?? ''));
-        $ip = $ip !== '' && @inet_pton($ip) !== false ? $ip : null;
+        $ip = $this->clientIp();
 
         return $this->origin = [$ip, $ip === null ? null : CountryLookup::of($ip)];
+    }
+
+    /**
+     * The client address, read ONCE per submit and shared by the country gate, the log line
+     * and the address limit (review finding F4: two reads could disagree).
+     *
+     * ⚠️ `Request::getClientIp()` = REMOTE_ADDR, never X-Forwarded-For or Client-IP: those
+     * are set by whoever sends the request — a country or a throttle key derived from them is
+     * whatever the sender wants it to be (Rule 4: HTTP input only through `Request`).
+     */
+    private function clientIp(): ?string
+    {
+        if ($this->clientIp === null) {
+            $ip = trim((string) (DI::getRequest()->getClientIp() ?? ''));
+            $this->clientIp = [$ip !== '' && @inet_pton($ip) !== false ? $ip : null];
+        }
+
+        return $this->clientIp[0];
     }
 
     /**
@@ -368,7 +401,10 @@ final class PublicFormHandler
                     $this->errors    = $validator->getFieldErrors();
                     $this->formError = $this->translate($this->validationErrorKey);
                     $this->record(self::OUTCOME_INVALID);
-                } elseif ($this->guard->isRateLimited($this->rateLimitPerHour)) {
+                } elseif ($this->guard->isRateLimited($this->rateLimitPerHour)
+                    || !$this->guard->allowFromAddress($this->clientIp(), $this->ipPerHour, $this->ipPerDay)) {
+                    // The session limit first (free, counts nothing), then the address limit,
+                    // which counts this attempt (FORM-IP-001).
                     if ($this->rateLimitSilent) {
                         // Same shape as the bot path above: send nothing, let
                         // the caller redirect. The page must not reveal that

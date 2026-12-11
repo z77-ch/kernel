@@ -336,6 +336,14 @@ class Dispatcher
         if (!$response instanceof HtmlResponse) {
             return;
         }
+        // A response whose freshness the controller decided (fixCacheMode(): a NoStore page
+        // that shows a visitor's flash, an ETag fragment) is not stored and keeps its mode and
+        // ETag: storing would serve one visitor's render to the next and overwrite what the
+        // controller declared (CACHE-FIX-001, CACHE-FLASH-001). Only the diagnostic is ours.
+        if ($response->hasFixedCacheMode()) {
+            $response->setCacheStatus(PageCacheStatus::Bypass);
+            return;
+        }
         try {
             $etag = $this->cacheManager->page()->set(
                 $decision->identity,

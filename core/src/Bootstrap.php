@@ -293,12 +293,14 @@ class Bootstrap
             ->set('Request', 'Z77\\Core\\Http\\Request', true)
             ->set('PageCachePolicy', function($c) {
                 // Lazy factory: first resolved via the Dispatcher factory, at
-                // which point AuthService (registered after routing) exists.
+                // which point AuthService and MessageService (registered after
+                // routing) exist.
                 return new PageCachePolicy(
                     $c->getModuleManager(),
                     $c->getCacheManager()->page(),
                     $c->get('AuthService'),
-                    DEBUG
+                    DEBUG,
+                    $c->get('MessageService')
                 );
             }, true)
         ;

@@ -22,6 +22,15 @@ final class BackupService
     private const DEFAULT_RETENTION = ['data' => 10, 'db' => 10, 'full' => 5];
     private const DEFAULT_MAX_AGE_DAYS = 1;
 
+    /** The deny file seeded into the backup root ({@see ensureDir()}); the installer's template. */
+    private const DENY_TEMPLATE = __DIR__ . '/../../../core/res/htaccess-deny';
+
+    /**
+     * A dump or `.tmp` archive older than this is a leftover of an aborted run ({@see sweepOrphans()}).
+     * A day: far longer than any run, so a run in progress never loses its own file.
+     */
+    private const ORPHAN_AGE_SECONDS = 86400;
+
     /**
      * `var` — the whole tree, not `var/cache`. Everything below `var/` is
      * scratch space the installation rebuilds by itself: the page cache, the
@@ -148,6 +157,7 @@ final class BackupService
         $startedAt = microtime(true);
         $dir       = $this->history()->typeDir($type);
         $this->ensureDir($dir);
+        $this->sweepOrphans($dir);
 
         $zipPath = $dir . '/' . date('Y-m-d_His') . '_' . $type->value . '.zip';
 
@@ -384,10 +394,47 @@ final class BackupService
         }
     }
 
+    /**
+     * Creates the type directory and seeds the deny file into the backup ROOT (BACKUP-DENY-001):
+     * the archives carry password hashes, mail credentials and the SQL dump, and the root sits
+     * in the project root beside `data/` — the same standing as the stores the installer guards
+     * (`Install::DENY_DIRS`). The installer seeds it only where `backup/` exists at install
+     * time; the directory usually appears with the first run, so the run seeds it too.
+     * Seed-once: an existing `.htaccess` is never touched. A deny file that cannot be written
+     * fails the run — loud, not an archive lying unguarded.
+     */
     private function ensureDir(string $dir): void
     {
         if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) {
             throw new \RuntimeException("Failed to create backup directory: {$dir}");
+        }
+
+        $deny = $this->backupRoot() . '/.htaccess';
+        if (is_file($deny)) {
+            return;
+        }
+        $template = @file_get_contents(self::DENY_TEMPLATE);
+        if ($template === false || @file_put_contents($deny, $template, LOCK_EX) === false) {
+            throw new \RuntimeException('Failed to write the deny file into the backup directory: ' . $deny);
+        }
+    }
+
+    /**
+     * Removes the SQL dumps an aborted run left beside its archive (BACKUP-ORPHAN-001). A run
+     * deletes its dump in `finally`; a process killed mid-run (timeout, OOM, a deploy) never
+     * gets there, and the dump — the whole database in plain text — would lie in the backup
+     * directory for good, invisible to the history and to retention. Only dumps older than
+     * ORPHAN_AGE_SECONDS go: a run in progress (the backend and the cron at the same time)
+     * keeps its own. The `.tmp` archive of an aborted run goes the same way.
+     */
+    private function sweepOrphans(string $dir): void
+    {
+        $cutoff = time() - self::ORPHAN_AGE_SECONDS;
+        foreach (array_merge(glob($dir . '/*.zip.sql') ?: [], glob($dir . '/*.zip.tmp') ?: []) as $orphan) {
+            $mtime = @filemtime($orphan);
+            if ($mtime !== false && $mtime < $cutoff && !@unlink($orphan)) {
+                error_log('[backup] cannot remove a leftover of an aborted run: ' . $orphan);
+            }
         }
     }
 }

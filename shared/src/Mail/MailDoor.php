@@ -50,7 +50,7 @@ final class MailDoor
             defined('CANONICAL_BASE_URL') ? (string) CANONICAL_BASE_URL : '',
             $cli ? null : DI::getRequest()->getHost(),
             defined('DEBUG') && DEBUG,
-            trim((string) DI::getConfigManager()->getBaseConfig('config/mail', throwError: false)->get('redirectAllTo', '')),
+            trim((string) MailConfig::load()->get('redirectAllTo', '')),
         );
     }
 

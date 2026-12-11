@@ -3,6 +3,7 @@
 namespace Z77\Shared\Site;
 
 use Z77\Core\Services\ModuleManager;
+use Z77\Shared\Security\LocalPath;
 
 /**
  * The public website's logo as the frontend brand mark shows it (2026-11-20, the mandator's logo
@@ -49,7 +50,7 @@ final class SiteLogo
             if (!$logo instanceof self) {
                 return null;
             }
-            if (!self::isLocalPath($logo->url)) {
+            if (!LocalPath::isLocal($logo->url)) {
                 error_log('site logo: ' . $class . ' answered an address that is not a local path — not shown');
 
                 return null;
@@ -61,11 +62,5 @@ final class SiteLogo
 
             return null;
         }
-    }
-
-    /** `/…` on this site — never `//host`, a scheme, a backslash, a quote, `<`, `>` or whitespace. */
-    public static function isLocalPath(string $url): bool
-    {
-        return preg_match('~^/(?![/\\\\])[^\s"\'<>\\\\]*$~', $url) === 1;
     }
 }

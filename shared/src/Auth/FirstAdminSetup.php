@@ -45,12 +45,65 @@ final class FirstAdminSetup
         return $raw === '' ? null : $raw;
     }
 
-    /** Single use: burnt after the admin was created, and dropped once any user exists. */
+    /**
+     * Single use: dropped once any user exists — the token and any claim a request left behind
+     * ({@see claimToken}).
+     */
     public static function discardToken(string $baseDir): void
     {
         $path = self::tokenPath($baseDir);
-        if (is_file($path)) {
-            @unlink($path);
+        foreach (array_merge([$path], glob($path . '.claimed-*') ?: []) as $file) {
+            if (is_file($file)) {
+                @unlink($file);
+            }
+        }
+    }
+
+    /**
+     * Claims the token for ONE redemption (SETUP-RACE-001): the file is renamed to a name only
+     * this request knows. `rename()` is atomic within a filesystem, so of two requests carrying
+     * the right token at the same moment exactly one gets the file; the other finds none and is
+     * refused — it can no longer create a second «first» admin. The claimed file must still hold
+     * `$token` (an installer may have written a new one since the form was read); otherwise the
+     * claim is given back and null returned. Null too when the token is gone.
+     *
+     * The holder then either burns the claim ({@see burnClaim}, the admin exists) or gives it
+     * back ({@see releaseClaim}, storing failed). A request that dies in between leaves the claim
+     * file and no token: the setup is unavailable until the installer issues a new token, and
+     * {@see discardToken} sweeps the leftover once a user exists.
+     *
+     * @return string|null the claim path
+     */
+    public static function claimToken(string $baseDir, string $token): ?string
+    {
+        $path  = self::tokenPath($baseDir);
+        $claim = $path . '.claimed-' . bin2hex(random_bytes(8));
+        if (!is_file($path) || !@rename($path, $claim)) {
+            return null;
+        }
+        $held = trim((string) @file_get_contents($claim));
+        if ($held === '' || $token === '' || !hash_equals($held, $token)) {
+            self::releaseClaim($baseDir, $claim);
+            return null;
+        }
+
+        return $claim;
+    }
+
+    /** Gives a claimed token back (the admin could not be stored); a newer token on disk wins. */
+    public static function releaseClaim(string $baseDir, string $claim): void
+    {
+        $path = self::tokenPath($baseDir);
+        if (is_file($path) || !@rename($claim, $path)) {
+            @unlink($claim);
+        }
+    }
+
+    /** Burns a claimed token: the admin exists, the setup is spent. */
+    public static function burnClaim(string $claim): void
+    {
+        if (is_file($claim)) {
+            @unlink($claim);
         }
     }
 

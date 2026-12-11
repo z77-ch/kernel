@@ -17,7 +17,10 @@ use Z77\Core\DI,
  * involved (ADR-057):
  *
  *   1. `Authorization: Bearer <key>` → the tenant resolver (machine channel);
- *      a bearer that does not resolve is a 401, the cookie is not tried.
+ *      a bearer that does not resolve is a 401, the cookie is not tried. No
+ *      tenant resolver declared = the machine channel is off: a bearer answers
+ *      the same throttled 401 as an unknown key (API-GUARD-001 — no oracle on
+ *      the configuration, and no unthrottled 500 that logs on every call).
  *   2. else the device cookie {@see DEVICE_COOKIE} → the device resolver
  *      (device channel), only when an installation declares one;
  *   3. else 401.
@@ -36,14 +39,14 @@ use Z77\Core\DI,
  * verify's `Set-Cookie` carries the plaintext secret.
  *
  * Verification only — key storage, administration, and revocation are behind
- * {@see TenantKeyResolverInterface} (`apiKeyResolver`, project code, exactly
- * one when a bearer is used) and {@see DeviceKeyResolverInterface}
- * (`apiDeviceResolver`, module-api, at most one).
+ * {@see TenantKeyResolverInterface} (`apiKeyResolver`, project code, at most
+ * one) and {@see DeviceKeyResolverInterface} (`apiDeviceResolver`, module-api,
+ * at most one).
  *
  * Denials follow the API envelope (docs/03-development/api-envelope-v1):
  * JSON error body, Cache-Control: no-store, 401 with WWW-Authenticate: Bearer.
- * A missing resolver declaration on a keyed route is a config error and
- * throws — fail fast, not open.
+ * A duplicate or wrongly typed resolver declaration is a config error and
+ * throws — fail fast, not open. A MISSING one closes its channel (401).
  */
 class ApiKeyGuard implements RequestGuardInterface
 {
@@ -76,9 +79,10 @@ class ApiKeyGuard implements RequestGuardInterface
 
         $key = $request->getBearerToken();
         if ($key !== null) {
-            $principal = $this->resolver()->resolve($key);
+            $principal = $this->resolver()?->resolve($key);
             if ($principal === null) {
-                // Unknown and revoked keys answer identically — no oracle.
+                // Unknown and revoked keys — and any key while no tenant resolver is declared
+                // (the machine channel is off) — answer identically, throttled: no oracle.
                 return $this->unauthThrottled() ?? $this->unauthorized('Invalid bearer key.');
             }
             return $this->pass($principal);
@@ -228,19 +232,19 @@ class ApiKeyGuard implements RequestGuardInterface
     }
 
     /**
-     * Collects `apiKeyResolver` (FQCN) from the module configs. Exactly one
-     * declaration per installation — none or several is a config error.
+     * Collects `apiKeyResolver` (FQCN) from the module configs. None = the
+     * machine channel is off (an installation with the device channel only —
+     * a bearer then answers 401, API-GUARD-001); several, or a wrong type, is
+     * a config error.
      */
-    private function resolver(): TenantKeyResolverInterface
+    private function resolver(): ?TenantKeyResolverInterface
     {
         $fqcns = $this->declared('apiKeyResolver');
-
-        if (count($fqcns) !== 1) {
-            throw new \LogicException(
-                count($fqcns) === 0
-                    ? 'No apiKeyResolver declared — a stateless keyed route needs one module config declaring the resolver FQCN.'
-                    : 'apiKeyResolver declared by more than one module: ' . implode(', ', $fqcns)
-            );
+        if ($fqcns === []) {
+            return null;
+        }
+        if (count($fqcns) > 1) {
+            throw new \LogicException('apiKeyResolver declared by more than one module: ' . implode(', ', $fqcns));
         }
 
         $resolver = new $fqcns[0]();

@@ -8,6 +8,7 @@ use Z77\Core\Http\RequestMode;
 use Z77\Core\Http\Response\Etag;
 use Z77\Core\Libraries\Cache\PageCache;
 use Z77\Core\Libraries\Cache\PageIdentity;
+use Z77\Core\Services\MessageService;
 use Z77\Core\Services\ModuleManager;
 use Z77\Shared\Services\AuthService;
 
@@ -16,8 +17,8 @@ use Z77\Shared\Services\AuthService;
  *
  * Single source of truth for the page-cache decision. Returns one of three modes:
  *   - NewPage             — render fresh, do not cache (debug, editor/admin session,
- *                           POST, query string, fetch mode, or module config
- *                           disabled)
+ *                           pending flash/message, POST, query string, fetch mode,
+ *                           or module config disabled)
  *   - PageFromCache       — server has a fresh entry, send it with ETag
  *   - PageFromClientCache — browser already has the fresh version (matched
  *                           If-None-Match against the cache file's mtime),
@@ -33,7 +34,8 @@ class PageCachePolicy
         private ModuleManager $moduleManager,
         private PageCache $pageCache,
         private AuthService $authService,
-        private bool $debug
+        private bool $debug,
+        private MessageService $messageService
     ) {}
 
     public function decide(Request $request): PageCacheDecision
@@ -51,6 +53,15 @@ class PageCachePolicy
         // to be started before this runs (AccessGuard::enforce() precedes
         // decide() in the Dispatcher).
         if ($this->authService->getCurrentUser()->hasAtLeast(AuthRole::EDITOR)) {
+            return PageCacheDecision::newPage();
+        }
+
+        // Feedback waiting for this visitor's next page (a flash after a redirect): the render
+        // shows it, so it is this visitor's page and must not enter the shared cache — and a
+        // HIT or a 304 would not show it at all, leaving it in the session for some later
+        // page (CACHE-FLASH-001). What the action itself pushes while rendering is caught
+        // after the render: AbstractBaseController::html() fixes such a page to NoStore.
+        if ($this->messageService->hasPendingForPage()) {
             return PageCacheDecision::newPage();
         }
 

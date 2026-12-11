@@ -28,7 +28,7 @@ final class Mailer
 
     public static function create(): self
     {
-        $cfg = DI::getConfigManager()->getBaseConfig('config/mail', throwError: false);
+        $cfg = MailConfig::load();
 
         if (!(bool) $cfg->get('enabled', false)) {
             return new self(null);

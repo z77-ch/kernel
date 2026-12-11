@@ -234,11 +234,25 @@ class AuthService
             return null;
         }
 
+        // A live poll (`X-Z77-Live: 1`, fetch.md FETCH-LIVE-001) is a visible tab asking, not a
+        // person at work: it may run out the clocks, it never winds the idle one back (owner
+        // decision 2026-11-01, the member's rule; backend since 2026-12-11). A slot without stamps
+        // is still stamped, or its clocks would never start.
+        if ((int) ($data['login_at'] ?? 0) > 0 && (int) ($data['seen_at'] ?? 0) > 0 && $this->isLivePoll()) {
+            return $data;
+        }
+
         $data['login_at'] = (int) ($data['login_at'] ?? 0) ?: $now;
         $data['seen_at']  = $now;
         $this->sessionManager->set('auth_user', $data);
 
         return $data;
+    }
+
+    /** False without a Request in the container (an offline caller): only an HTTP poll is one. */
+    private function isLivePoll(): bool
+    {
+        return DI::getInstance()->has('Request') && DI::getRequest()->isLiveRequest();
     }
 
     /** The rule itself, pure: a missing stamp reads 0, a mismatch in either direction is stale. */

@@ -72,10 +72,19 @@ class ControllerHandler
             return null;
         }
 
+        $reflection = new \ReflectionMethod($this->currentControllerClassName, $method);
+
+        // A URL reaches only a declared action: public or protected (the convention — actions
+        // are protected), never a private helper that happens to end in `Action`, never a static
+        // one, never one that wants arguments (the dispatcher passes none).
+        if ($reflection->isPrivate() || $reflection->isStatic() || $reflection->getNumberOfRequiredParameters() > 0) {
+            return null;
+        }
+
         // ⚠️ PHP finds a method in any casing, the access config does not: `twofactorresetAction`
         // would run `twoFactorResetAction` while its role entry stays unread, and the gate would
         // fall back to the controller's role. Everything downstream gets the declared name.
-        $method = (new \ReflectionMethod($this->currentControllerClassName, $method))->getName();
+        $method = $reflection->getName();
 
         $this->currentActionMethod = $method;
 

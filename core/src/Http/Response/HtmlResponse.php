@@ -164,11 +164,12 @@ class HtmlResponse implements ResponseInterface
                 ->render();
 
             if ($this->hasEnvelopeFields()) {
+                // JSON_HEX_TAG / JSON_HEX_AMP: no `<`, `>` or `&` reaches the <script> block, so
+                // neither `</script>` nor `<!--` in a flash text can change how it is parsed.
                 $json = json_encode(
                     $this->buildEnvelopeFields(),
-                    JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+                    JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP
                 );
-                $json = str_replace('</', '<\/', $json); // safe inside <script>
                 $this->html .= "\n<script type=\"application/json\" data-z77-envelope>{$json}</script>\n";
             }
         }
@@ -203,9 +204,13 @@ class HtmlResponse implements ResponseInterface
         header('Content-Type: text/html; charset=utf-8');
         SecurityHeaders::send();
 
+        // ⚠️ `public` lets a shared cache (proxy, CDN) store the answer WITH its headers. An
+        // answer that sets a cookie (a guest's first visit starts the session) would hand that
+        // session id to the next caller — such an answer may be stored by the browser only
+        // (CACHE-COOKIE-001). The body is the same; only who may keep it changes.
         header('Cache-Control: ' . match ($this->cacheMode) {
             CacheMode::ServerCached,
-            CacheMode::NotModified => 'public, no-cache',
+            CacheMode::NotModified => self::setsCookie() ? 'private, no-cache' : 'public, no-cache',
             CacheMode::NoStore     => 'no-store',
         });
 
@@ -238,6 +243,21 @@ class HtmlResponse implements ResponseInterface
         if (defined('ABS_BASE_PATH')) {
             header('X-Z77-Release: ' . basename(ABS_BASE_PATH));
         }
+    }
+
+    /**
+     * Whether a `Set-Cookie` is queued for this answer — by `session_start()`, a session id
+     * regeneration or `setcookie()`. Read from what PHP will send, so no caller can forget to
+     * say so. (Always false on the CLI SAPI, which keeps no header list.)
+     */
+    private static function setsCookie(): bool
+    {
+        foreach (headers_list() as $line) {
+            if (stripos($line, 'set-cookie:') === 0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private function sendBody(): void

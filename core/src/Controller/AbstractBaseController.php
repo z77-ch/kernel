@@ -14,6 +14,8 @@ use Z77\Core\Services\LayoutManager,
     Z77\Core\Http\Response\RedirectResponse,
     Z77\Core\Http\Response\VoidResponse,
     Z77\Core\Http\Response\NoContentResponse,
+    Z77\Core\Http\Response\CacheMode,
+    Z77\Core\Http\Response\PageCacheStatus,
     Z77\Core\Http\RequestMode,
     Z77\Core\Exception\NotFoundException,
     Z77\Core\Exception\LayoutManagerException,
@@ -205,6 +207,15 @@ abstract class AbstractBaseController
         }
 
         $response = new HtmlResponse($this->layoutManager, $context);
+
+        // A page that shows feedback (a flash, a message) is this visitor's page: it must not
+        // enter the shared page cache (CACHE-FLASH-001). PageCachePolicy already bypasses when
+        // feedback waits in the session; this covers what the action pushed while rendering.
+        if ($context['_flashes'] !== [] || $context['_messages'] !== []) {
+            $response
+                ->fixCacheMode(CacheMode::NoStore)
+                ->setCacheStatus(PageCacheStatus::Bypass);
+        }
 
         // Fetch-mode partials (popup HTML) deliver in-place feedback through
         // the embedded envelope block — flashes pushed during the action are

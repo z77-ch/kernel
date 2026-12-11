@@ -106,6 +106,27 @@ class MessageService
         );
     }
 
+    /**
+     * Whether the next page render would show feedback — a flash or message waiting in the
+     * session (push*AfterRedirect) or pushed by this request. Reads only, consumes nothing.
+     *
+     * The page cache asks this before it decides (PageCachePolicy): such a render is for ONE
+     * visitor and must not be stored, and a cached copy (HIT, 304) would leave the feedback
+     * waiting for a page that never shows it (CACHE-FLASH-001).
+     */
+    public function hasPendingForPage(): bool
+    {
+        if ($this->flashesBuffer !== [] || $this->messagesBuffer !== []) {
+            return true;
+        }
+        if (session_status() !== PHP_SESSION_ACTIVE) {
+            return false;
+        }
+
+        return !empty($this->sessionManager->get(self::SESSION_KEY_FLASHES))
+            || !empty($this->sessionManager->get(self::SESSION_KEY_MESSAGES));
+    }
+
     private function appendToSession(string $key, string $type, string $text): void
     {
         if (session_status() !== PHP_SESSION_ACTIVE) {

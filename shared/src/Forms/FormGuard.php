@@ -3,7 +3,8 @@
 namespace Z77\Shared\Forms;
 
 use Z77\Core\DI,
-    Z77\Core\Session\SessionManager
+    Z77\Core\Session\SessionManager,
+    Z77\Shared\Throttle\FileThrottle
 ;
 
 /**
@@ -18,6 +19,9 @@ use Z77\Core\DI,
  *     (convention: pretend success, send nothing).
  *   - Rate limit: recordSend() after each successful send; isRateLimited()
  *     caps successful sends per session within a sliding one-hour window.
+ *   - Address limit (FORM-IP-001): allowFromAddress() counts valid submits per
+ *     client address and form across sessions — the session limit alone ends
+ *     where a client drops its cookie.
  *
  * No confirmation flag: the PRG target is a REAL page of its own (a thank-you
  * action), not the form page rendering something else because a session flag
@@ -29,6 +33,15 @@ use Z77\Core\DI,
  */
 final class FormGuard
 {
+    /** Counter directory of the address limit — disposable like every throttle (`var/lib`, ADR-035). */
+    public const IP_THROTTLE_DIR = 'var/lib/throttle/forms';
+
+    /** Default valid submits per address and form within a fixed hour ({@see allowFromAddress()}). */
+    public const IP_PER_HOUR = 20;
+
+    /** Default valid submits per address and form within a fixed (UTC) day — the daily cap. */
+    public const IP_PER_DAY = 100;
+
     private function __construct(
         private string $key,
         private SessionManager $session,
@@ -98,6 +111,40 @@ final class FormGuard
     public function sendCount(): int
     {
         return count($this->recentSends());
+    }
+
+    /**
+     * The address limit (FORM-IP-001): counts this attempt for the client address and this
+     * form, in an hourly window and a daily cap, and answers whether it is still inside both.
+     * The session limit ({@see isRateLimited()}) counts per browser, and a client that throws
+     * its cookie away gets a fresh session with every request — this one survives that.
+     *
+     * The address is normalised ({@see FileThrottle::normalizeIp()}): an IPv6 client counts
+     * per /64, or one home prefix would hold 2^64 fresh counters. `$ip` MUST be the peer
+     * address (`Request::getClientIp()`, REMOTE_ADDR), never a header the client sets.
+     *
+     * No usable address (CLI, a malformed setup): nothing to count, allowed — like the API
+     * and cross-origin throttles. A counter store that cannot be written (a dangling
+     * `var/lib`) FAILS CLOSED: refused and logged, because a public form that sends mail must
+     * not run unthrottled unnoticed.
+     */
+    public function allowFromAddress(?string $ip, int $perHour = self::IP_PER_HOUR, int $perDay = self::IP_PER_DAY): bool
+    {
+        $address = FileThrottle::normalizeIp((string) $ip);
+        if ($address === null) {
+            return true;
+        }
+
+        $key = 'form:' . $this->key . ':ip:' . $address;
+        try {
+            $throttle = new FileThrottle(rtrim(str_replace('\\', '/', ABS_BASE_PATH), '/') . '/' . self::IP_THROTTLE_DIR);
+
+            return $throttle->allow($key . ':day', $perDay, 86400)
+                && $throttle->allow($key . ':hour', $perHour, 3600);
+        } catch (\RuntimeException $e) {
+            error_log('[forms] address limit unavailable, submit refused (' . $this->key . '): ' . $e->getMessage());
+            return false;
+        }
     }
 
     /** Registers a successful send for the rate-limit window. */

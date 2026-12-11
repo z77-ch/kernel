@@ -69,7 +69,7 @@ class ExceptionHandler
             echo "<p>" . htmlspecialchars($errorMessage) . "</p>";
 
             if (ini_get('display_errors')) {
-                echo "<pre>" . $e->getTraceAsString() . "</pre>";
+                echo "<pre>" . htmlspecialchars($e->getTraceAsString()) . "</pre>"; // arguments in a trace are request data
             }
         }
 

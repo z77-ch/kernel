@@ -54,7 +54,7 @@ class Install
     // .htaccess. Never a store served THROUGH public/ (a deny file inside
     // public/media would 403 every image — same rule as .releases/deploy.php).
     private const DENY_TEMPLATE         = __DIR__ . '/../../res/htaccess-deny';
-    private const DENY_DIRS             = ['data', 'config', 'logs'];
+    private const DENY_DIRS             = ['data', 'config', 'logs', 'backup'];
 
     // Data directories whose seeds are starter content (the frontend starter
     // pages): written on the first install only, while `data/<dir>` is absent —
@@ -1975,7 +1975,10 @@ class Install
      * philosophy as `.releases/htaccess-deny` for the release layout, and only
      * effective where .htaccess is honoured; the correct document root stays
      * the primary defence). Seed-once: an existing .htaccess is never touched.
-     * A directory that does not exist is skipped — `logs/` is config-driven.
+     * A directory that does not exist is skipped — `logs/` is config-driven, and
+     * `backup/` (the archives: hashes, credentials, the SQL dump) usually appears
+     * with the first backup run, which seeds the same file itself
+     * (`BackupService::ensureDir()`, BACKUP-DENY-001).
      */
     private function seedDenyFiles(): void
     {

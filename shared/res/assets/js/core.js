@@ -913,6 +913,20 @@ _Z77.core.fetch = (function () {
         .catch(function () { _Z77.core.message.show('error', _Z77.core.i18n.t('js.connectionError', 'Verbindungsfehler')); });
     }
 
+    /* Rule 7: an address the server's envelope names is checked before the browser follows
+     * it. `_httpUrl(url, base)`: the parsed URL when it is http(s), else null. A redirect may
+     * go anywhere over http(s), absolute or relative — never `javascript:` or `data:`; its
+     * scheme is read against a fixed base (relative = http), independent of the page. A
+     * script only from the page's own origin (`load-script`), as the CSP's `script-src 'self'`
+     * would demand — held here too while the page CSP only observes (SEC-HEAD-001). */
+    var _SCHEME_BASE = 'http://x.invalid/';
+    function _httpUrl(url, base) {
+        if (typeof url !== 'string' || url === '') return null;
+        var u;
+        try { u = new URL(url, base); } catch (e) { return null; }
+        return (u.protocol === 'http:' || u.protocol === 'https:') ? u : null;
+    }
+
     /* ── default envelope handlers ─────────────────────────────────────── */
     registerEnvelopeHandler('flashes', function (items) {
         (items || []).forEach(function (m) { _Z77.core.flash.show(m.type, m.text); });
@@ -922,6 +936,10 @@ _Z77.core.fetch = (function () {
     });
     registerEnvelopeHandler('redirect', function (r) {
         if (!r) return;
+        if (!_httpUrl(r.url, _SCHEME_BASE)) {
+            _Z77.core.message.show('error', _Z77.core.i18n.t('js.requestFailed', 'Anfrage fehlgeschlagen'));
+            return;
+        }
         var quiet = _Z77.core.pending.isQuiet();
         setTimeout(function () {
             if (!quiet) _Z77.core.pending.navigate();
@@ -1203,6 +1221,11 @@ _Z77.core.fetch = (function () {
         el.classList.toggle(p.class, !!p.on);
     });
     registerCommand('load-script', function (p) {
+        var own = _httpUrl(p.src, window.location.href);
+        if (!own || own.origin !== window.location.origin) {
+            _Z77.core.message.show('error', _Z77.core.i18n.t('js.scriptLoadError', 'Script konnte nicht geladen werden') + ': ' + p.src);
+            return;
+        }
         var scope = p.scope ? document.querySelector(p.scope) : document;
         if (_loadedScripts[p.src] === true) {
             _runInit(p.init, scope);
