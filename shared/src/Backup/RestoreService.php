@@ -176,7 +176,9 @@ final class RestoreService
         try {
             // Before anything is dropped: the state about to disappear must be
             // an archive. A failure here is fatal by design — a restore whose
-            // predecessor could not be saved is the one nobody can undo.
+            // predecessor could not be saved is the one nobody can undo. A `db`
+            // backup already running elsewhere refuses this one (the type lock,
+            // BACKUP-LOCK-001) — the restore stops, nothing is dropped.
             $safety = null;
             if ($safetyBackup) {
                 $safety = $this->backupService()->run(BackupType::Db, 'restore')->getFileName();
@@ -250,6 +252,14 @@ final class RestoreService
                 $entry = $candidates[0];
             }
 
+            $stat = $zip->statName($entry);
+            if ($stat === false) {
+                throw new \RuntimeException("Restore: cannot read '{$entry}' from the archive.");
+            }
+            if ((int)$stat['size'] === 0) {
+                throw new \RuntimeException("Restore: '{$entry}' in the archive is empty.");
+            }
+
             $stream = $zip->getStream($entry);
             if ($stream === false) {
                 throw new \RuntimeException("Restore: cannot read '{$entry}' from the archive.");
@@ -261,24 +271,62 @@ final class RestoreService
                 throw new \RuntimeException('Restore: failed to create a temporary file for the dump.');
             }
 
-            $out = fopen($target, 'wb');
-            if ($out === false) {
-                fclose($stream);
+            try {
+                $this->extractVerified($stream, $target, $entry, (int)$stat['size'], (int)$stat['crc']);
+            } catch (\Throwable $e) {
                 @unlink($target);
-                throw new \RuntimeException('Restore: failed to write the temporary dump file.');
-            }
-            stream_copy_to_stream($stream, $out);
-            fclose($out);
-            fclose($stream);
-
-            if (filesize($target) === 0) {
-                @unlink($target);
-                throw new \RuntimeException("Restore: '{$entry}' in the archive is empty.");
+                throw $e;
             }
 
             return [$target, $entry, true];
         } finally {
             $zip->close();
+        }
+    }
+
+    /**
+     * Copies the archive entry to $target and proves it complete BEFORE any
+     * restorer runs (BACKUP-RESTORE-VERIFY-001). The default restorer drops every
+     * table first, so a dump cut short by a full temp volume or a read error —
+     * still non-empty, possibly ending on a statement boundary — would replace the
+     * database with a fragment and report success. Checked: the bytes copied, the
+     * flush and close of the output, the size on disk against the entry's size,
+     * and the CRC32 against the entry's checksum. Any miss throws; the caller
+     * deletes the file and nothing has been dropped.
+     *
+     * @param resource $stream the entry's read stream (closed here)
+     */
+    private function extractVerified($stream, string $target, string $entry, int $size, int $crc): void
+    {
+        $out = fopen($target, 'wb');
+        if ($out === false) {
+            fclose($stream);
+            throw new \RuntimeException('Restore: failed to write the temporary dump file.');
+        }
+
+        $copied  = stream_copy_to_stream($stream, $out);
+        $flushed = fflush($out);
+        $closed  = fclose($out);
+        fclose($stream);
+        clearstatcache(true, $target);
+
+        $refused = "Restore refused, nothing was dropped: '{$entry}' could not be extracted completely";
+        if ($copied === false || !$flushed || !$closed) {
+            throw new \RuntimeException($refused . ' (write to the temporary file failed — is the temp volume full?).');
+        }
+        $onDisk = filesize($target);
+        if ($copied !== $size || $onDisk !== $size) {
+            throw new \RuntimeException(
+                $refused . " ({$copied} bytes read, " . var_export($onDisk, true) . " on disk, {$size} expected)."
+            );
+        }
+        // ZipArchive reports the CRC as a signed or unsigned int depending on the
+        // platform; hash_file('crc32b') answers big-endian hex. Compare both as
+        // unsigned 32-bit hex.
+        $expected = sprintf('%08x', $crc & 0xFFFFFFFF);
+        $actual   = hash_file('crc32b', $target);
+        if ($actual !== $expected) {
+            throw new \RuntimeException($refused . ' (checksum mismatch — the archive is damaged).');
         }
     }
 

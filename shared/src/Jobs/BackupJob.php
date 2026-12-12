@@ -47,7 +47,9 @@ final class BackupJob implements Job
 
         try {
             $entry = $service->run($type, 'cron');
-        } catch (\RuntimeException $e) {
+        } catch (\RuntimeException | \InvalidArgumentException $e) {
+            // Also a second run of the same type (BackupRunningException, BACKUP-LOCK-001) and a
+            // connection value the mysql option file cannot carry (BACKUP-MYSQL-OPTIONS-001).
             return JobResult::failed($type->value . ' failed — ' . $e->getMessage());
         }
 

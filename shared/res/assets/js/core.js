@@ -830,9 +830,13 @@ _Z77.core.fetch = (function () {
      * tag when HtmlResponse carries flashes/messages/commands. We parse and
      * remove it before handing the HTML to the inject handler — keeps the
      * markup clean once it lands in the DOM.
+     * Only the block at the very END counts — where HtmlResponse puts it; an
+     * envelope-shaped block inside the markup is content, never dispatched
+     * (EXT-RENDER-02). The real JSON never holds a `<` (JSON_HEX_TAG), so the
+     * capture admits none.
      */
     function _extractEmbeddedEnvelope(html) {
-        var re = /<script\s+type="application\/json"\s+data-z77-envelope>([\s\S]*?)<\/script>\s*/i;
+        var re = /<script\s+type="application\/json"\s+data-z77-envelope>([^<]*)<\/script>\s*$/i;
         var m = html.match(re);
         if (!m) return { html: html, envelope: null };
         var envelope = null;
@@ -877,6 +881,12 @@ _Z77.core.fetch = (function () {
         });
     }
 
+    /* Every framework request is `mode: 'same-origin'` (EXT-RENDER-01): the browser refuses a
+     * foreign address before anything is sent — no form data, no CSRF token leaves the site,
+     * and no foreign answer is read as markup or an envelope. The same holds for the region,
+     * window, menu and live loaders below. A project that needs a foreign API uses its own
+     * fetch() (Rule 7, fetch.md JS-SAME-ORIGIN-001). */
+
     /* A form as the browser would send it (multipart, `$_POST` on the server) — what a
      * window's plain `<form method="post">` sends (ADR-047), so a controller reads it with
      * getPostParameters() exactly as on a page load. The submitter's name/value rides along
@@ -884,6 +894,7 @@ _Z77.core.fetch = (function () {
     function postForm(url, formData, ctx) {
         return fetch(url, {
             method:  'POST',
+            mode:    'same-origin',
             headers: { 'X-CSRF-Token': _csrfToken, 'X-Requested-With': 'XMLHttpRequest' },
             body:    formData
         })
@@ -894,6 +905,7 @@ _Z77.core.fetch = (function () {
     function post(url, data, ctx) {
         return fetch(url, {
             method:  'POST',
+            mode:    'same-origin',
             headers: {
                 'Content-Type':     'application/json',
                 'X-CSRF-Token':     _csrfToken,
@@ -907,6 +919,7 @@ _Z77.core.fetch = (function () {
 
     function get(url, ctx) {
         return fetch(url, {
+            mode:    'same-origin',
             headers: { 'X-Requested-With': 'XMLHttpRequest' }
         })
         .then(function (r) { return _parseResponse(r, url, ctx); })
@@ -917,7 +930,7 @@ _Z77.core.fetch = (function () {
      * it. `_httpUrl(url, base)`: the parsed URL when it is http(s), else null. A redirect may
      * go anywhere over http(s), absolute or relative — never `javascript:` or `data:`; its
      * scheme is read against a fixed base (relative = http), independent of the page. A
-     * script only from the page's own origin (`load-script`), as the CSP's `script-src 'self'`
+     * script only from the page's own origin and asset tree (`load-script`), as the CSP's `script-src 'self'`
      * would demand — held here too while the page CSP only observes (SEC-HEAD-001). */
     var _SCHEME_BASE = 'http://x.invalid/';
     function _httpUrl(url, base) {
@@ -1233,9 +1246,29 @@ _Z77.core.fetch = (function () {
         if (!el) return;
         el.classList.toggle(p.class, !!p.on);
     });
+    /* Only a script of the own asset tree (`/<assetDir>/<ns>/js/….js`, LayoutManager::resolveJsPath()):
+     * a same-origin address elsewhere (`/media/…`, a redirecting route) is refused (Rule 7,
+     * JS-LOADSCRIPT-PATH-001). The asset root is not repeated here (Rule 2 — `assetDir` is the
+     * bootstrap config's): it is the first path segment of core.js's own <script src>, read while
+     * this file runs; `/assets/` when no such tag is found. The parsed path is compared, so
+     * `/assets/../x.js` does not pass. */
+    var _CORE_SCRIPT = /\/core(?:_at-[^\/.]+)?(?:\.min)?\.js$/;
+    var _ASSET_ROOT = (function () {
+        var tags = [document.currentScript].concat(Array.prototype.slice.call(document.querySelectorAll('script[src]')));
+        for (var i = 0; i < tags.length; i++) {
+            var path = tags[i] && tags[i].src ? _httpUrl(tags[i].src, window.location.href) : null;
+            var parts = path && _CORE_SCRIPT.test(path.pathname) ? path.pathname.split('/') : [];
+            var root = parts.length > 2 ? parts[1] : '';    // `/<root>/…/core.js`, never core.js itself
+            if (root) return '/' + root + '/';
+        }
+        return '/assets/';
+    })();
+    function _assetScript(path) {
+        return path.indexOf(_ASSET_ROOT) === 0 && /.\.js$/.test(path.slice(_ASSET_ROOT.length));
+    }
     registerCommand('load-script', function (p) {
         var own = _httpUrl(p.src, window.location.href);
-        if (!own || own.origin !== window.location.origin) {
+        if (!own || own.origin !== window.location.origin || !_assetScript(own.pathname)) {
             _Z77.core.message.show('error', _Z77.core.i18n.t('js.scriptLoadError', 'Script konnte nicht geladen werden') + ': ' + p.src);
             return;
         }
@@ -1339,7 +1372,7 @@ _Z77.core.region = (function () {
         // aria-busy + the pending state («pending state»); a background reload (the live
         // listener) runs quiet.
         var release = _Z77.core.pending.start(control || null, region);
-        return fetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+        return fetch(url, { mode: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
             .then(function (r) { return r.text(); })
             .then(function (html) {
                 if (_latest[name] !== ticket) return;      // a newer load owns the region
@@ -1756,7 +1789,7 @@ _Z77.core.windows = (function () {
      * the envelope dispatch / one error message (`fetch.unusable`), never as raw text into
      * a window. Resolves to the HTML, or null when there is no window content. */
     function _get(url, ctx) {
-        return fetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest' } }).then(function (r) {
+        return fetch(url, { mode: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } }).then(function (r) {
             var ct = r.headers.get('content-type') || '';
             if (r.ok && ct.indexOf('text/html') !== -1) return r.text();
             return _Z77.core.fetch.unusable(r, url, ctx).then(function () { return null; });
@@ -2465,7 +2498,7 @@ _Z77.core.live = (function () {
     function _ask(el) {
         var url = el.getAttribute('data-fetch-live');
         // X-Z77-Live: nobody did anything, so an idle clock must not count this as activity.
-        fetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-Z77-Live': '1' }, cache: 'no-store' })
+        fetch(url, { mode: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-Z77-Live': '1' }, cache: 'no-store' })
             .then(function (r) { return _answer(el, url, r); })
             .catch(function () { return true; })
             .then(function (again) { if (again && _alive(el)) _schedule(el); });
@@ -4301,7 +4334,7 @@ _Z77.core.menu = (function () {
         close(false);
         var ticket = _ticket;
         return _Z77.core.busy.guard(trigger, null, function () {
-            return fetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest' } }).then(function (r) {
+            return fetch(url, { mode: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } }).then(function (r) {
                 var ct = r.headers.get('content-type') || '';
                 if (r.ok && ct.indexOf('text/html') !== -1) return r.text();
                 return _Z77.core.fetch.unusable(r, url).then(function () { return null; });

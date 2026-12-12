@@ -335,11 +335,14 @@ class Dispatcher
                 return $cached;
             }
             // Cache miss despite policy expecting a hit — render and store.
+            // The page-cache generation is read BEFORE anything is sourced: an
+            // invalidation during the render makes set() refuse it (PAGE-CACHE-GEN-001).
+            $generation = $this->cacheManager->page()->generation();
             // Without the session ref memory: this render enters the SHARED
             // cache, one visitor's menu path must not become everyone's.
             $this->resolveNavigation(refMemory: false);
             $response = $this->runAction();
-            $this->tryStore($decision, $response);
+            $this->tryStore($decision, $response, $generation);
             return $response;
         }
 
@@ -358,12 +361,6 @@ class Dispatcher
         return $response;
     }
 
-    /**
-     * Stores the response in the page cache and stamps it with the resulting ETag.
-     * Cache write failures (disk full, permission denied, etc.) are caught: the
-     * fresh response is still served, only its caching is skipped — the request
-     * succeeds even when the cache backend does not.
-     */
     /**
      * Resolves the routing entry and the UI cursor. A valid `?via=` is remembered
      * per target in the session and applied to later requests on that screen
@@ -390,7 +387,16 @@ class Dispatcher
         $session?->set(NavigationService::VIA_SESSION_KEY, $memory);
     }
 
-    private function tryStore(PageCacheDecision $decision, mixed $response): void
+    /**
+     * Stores the response in the page cache and stamps it with the resulting ETag.
+     * Cache write failures (disk full, permission denied, etc.) are caught: the
+     * fresh response is still served, only its caching is skipped — the request
+     * succeeds even when the cache backend does not.
+     *
+     * $generation is the page-cache generation read before the render; set() stores
+     * nothing when an invalidation moved it meanwhile (PAGE-CACHE-GEN-001).
+     */
+    private function tryStore(PageCacheDecision $decision, mixed $response, int $generation): void
     {
         if (!$response instanceof HtmlResponse) {
             return;
@@ -404,11 +410,37 @@ class Dispatcher
             return;
         }
         try {
+            // A render that carries the visitor's session CSRF token (a public form
+            // mounted on a cacheable action) is personal: stored, it would hand one
+            // session's token to every later visitor (PAGE-CACHE-TOKEN-001, EXT-CACHE-05).
+            // html() created the token for every render on this path already, so this
+            // reads it; the session is open (AccessGuard).
+            $token = DI::getCsrfService()->getToken();
+            if ($token !== '' && str_contains($response->getHtml(), $token)) {
+                static $logged = false;
+                if (!$logged) {
+                    $logged = true;
+                    error_log('PageCache: not stored, the render carries the session CSRF token — '
+                        . 'give the action a bypass in its module cache config (PAGE-CACHE-TOKEN-001).');
+                }
+                $response
+                    ->setCacheMode(CacheMode::NoStore)
+                    ->setCacheStatus(PageCacheStatus::Bypass);
+                return;
+            }
             $etag = $this->cacheManager->page()->set(
                 $decision->identity,
                 $response,
-                $decision->ttl
+                $decision->ttl,
+                $generation
             );
+            if ($etag === null) {
+                // An invalidation ran during the render — serve it, do not keep it.
+                $response
+                    ->setCacheMode(CacheMode::NoStore)
+                    ->setCacheStatus(PageCacheStatus::Bypass);
+                return;
+            }
             $response
                 ->setEtag($etag)
                 ->setCacheMode(CacheMode::ServerCached)

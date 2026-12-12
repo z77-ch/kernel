@@ -2,6 +2,8 @@
 
 namespace Z77\Shared\Content;
 
+use Z77\Shared\Security\LocalPath;
+
 /**
  * Checks one block's values against its type's field schema (ADR-044):
  * `required`, `maxLength` (scalars), `min` / `max` (lists and multiselects, also
@@ -429,13 +431,13 @@ final class BlockSchemaValidator
         return $blocks;
     }
 
-    /** Same gate as a link target: site-relative (not //), http(s), mailto. */
+    /** Same gate as a link target: a LocalPath site path (CONTENT-LOCALPATH-001), an anchor, http(s), mailto. */
     private function safeUrl(string $url): bool
     {
-        if (str_starts_with($url, '//')) {
-            return false;
+        if ($url[0] === '/') {
+            return LocalPath::isLocal($url);
         }
-        if ($url[0] === '/' || $url[0] === '#') {
+        if ($url[0] === '#') {
             return true;
         }
         $lower = strtolower($url);

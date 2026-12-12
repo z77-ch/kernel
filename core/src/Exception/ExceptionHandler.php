@@ -60,7 +60,7 @@ class ExceptionHandler
             echo json_encode([
                 'error'   => $errorMessage,
                 'code'    => $statusCode,
-                'details' => ini_get('display_errors') ? $e->getTrace() : null,
+                'details' => ini_get('display_errors') ? self::traceWithoutArgs($e) : null,
             ], JSON_PRETTY_PRINT);
         } else {
             header('Content-Type: text/html; charset=utf-8');
@@ -74,6 +74,26 @@ class ExceptionHandler
         }
 
         exit;
+    }
+
+    /**
+     * The trace for a JSON answer (DEBUG-TRACE-ARGS-001): file, line, class and
+     * function of every frame, never the `args` — the values a frame was called
+     * with (a password handed to the SMTP transport, a token) must not leave in a
+     * response that any client of a DEBUG installation receives. Whether PHP
+     * collects them at all depends on `zend.exception_ignore_args`; this does not.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function traceWithoutArgs(\Throwable $e): array
+    {
+        return array_map(
+            static function (array $frame): array {
+                unset($frame['args']);
+                return $frame;
+            },
+            $e->getTrace()
+        );
     }
 
     /**

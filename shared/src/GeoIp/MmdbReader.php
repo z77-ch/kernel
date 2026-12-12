@@ -25,12 +25,24 @@ namespace Z77\Shared\GeoIp;
  * request opens it, looks up, and lets it close. Nothing here throws for bad
  * INPUT (an unparseable address is simply "no answer") — only a broken FILE
  * raises, because that is an installation fault, not a visitor's doing.
+ *
+ * ⚠️ BOUNDED DECODING (GEOIP-DECODE-BOUND-001): containers and pointers
+ * re-enter {@see decode()}, so a corrupt or hostile file could recurse for
+ * ever (a pointer to itself) or explode (a map of maps of pointers). Three
+ * limits make such a file a RuntimeException — which {@see CountryLookup}
+ * turns into its normal «unknown» — instead of an exhausted worker: nesting
+ * depth ({@see MAX_DEPTH}, pointers count as a level), entries per map or
+ * array ({@see MAX_ENTRIES}) and decoded values per record ({@see MAX_VALUES}).
+ * A real GeoLite record is a few levels deep and holds a few hundred values.
  */
 final class MmdbReader
 {
     private const MAGIC        = "\xAB\xCD\xEF" . "MaxMind.com";
     private const METADATA_MAX = 131072; // spec: metadata lives in the last 128 KB
     private const DATA_GAP     = 16;     // zero bytes between tree and data section
+    private const MAX_DEPTH    = 32;     // nesting levels per record, a pointer is one
+    private const MAX_ENTRIES  = 4096;   // entries per map / array
+    private const MAX_VALUES   = 100000; // decoded values per record (cumulative work)
 
     /** @var resource */
     private $handle;
@@ -44,6 +56,9 @@ final class MmdbReader
 
     /** Lazily walked: where the IPv4 subtree begins inside an IPv6 database. */
     private ?int $ipv4Start = null;
+
+    /** Values the current record may still decode ({@see MAX_VALUES}). */
+    private int $budget = 0;
 
     public function __construct(private readonly string $file)
     {
@@ -189,6 +204,7 @@ final class MmdbReader
      */
     private function decodeRecord(int $absolute): ?array
     {
+        $this->budget = self::MAX_VALUES;
         [$value] = $this->decode($absolute);
 
         return is_array($value) ? $value : null;
@@ -202,10 +218,19 @@ final class MmdbReader
     /**
      * Decodes one value at an absolute file offset.
      *
+     * @param int $depth nesting level of this value (0 = the record itself)
      * @return array{0: mixed, 1: int} value and the offset just after it
+     * @throws \RuntimeException a broken file — or one beyond the decoding bounds
      */
-    private function decode(int $offset): array
+    private function decode(int $offset, int $depth = 0): array
     {
+        if ($depth > self::MAX_DEPTH) {
+            throw new \RuntimeException('MMDB-Daten tiefer verschachtelt als ' . self::MAX_DEPTH . " Ebenen bei {$offset}: {$this->file}");
+        }
+        if (--$this->budget < 0) {
+            throw new \RuntimeException('MMDB-Datensatz mit mehr als ' . self::MAX_VALUES . " Werten bei {$offset}: {$this->file}");
+        }
+
         $control = ord($this->readAt($offset, 1));
         $offset++;
         $type = $control >> 5;
@@ -216,7 +241,7 @@ final class MmdbReader
         }
 
         if ($type === 1) { // pointer — its size bits mean something else entirely
-            return $this->decodePointer($control, $offset);
+            return $this->decodePointer($control, $offset, $depth);
         }
 
         [$size, $offset] = $this->decodeSize($control, $offset);
@@ -231,19 +256,21 @@ final class MmdbReader
                 return [$size === 0 ? 0 : $this->uint($this->readAt($offset, $size)), $offset + $size];
 
             case 7: // map
+                $this->assertEntries($size, $offset);
                 $map = [];
                 for ($i = 0; $i < $size; $i++) {
-                    [$key, $offset]   = $this->decode($offset);
-                    [$value, $offset] = $this->decode($offset);
+                    [$key, $offset]   = $this->decode($offset, $depth + 1);
+                    [$value, $offset] = $this->decode($offset, $depth + 1);
                     $map[(string)$key] = $value;
                 }
 
                 return [$map, $offset];
 
             case 11: // array
+                $this->assertEntries($size, $offset);
                 $list = [];
                 for ($i = 0; $i < $size; $i++) {
-                    [$value, $offset] = $this->decode($offset);
+                    [$value, $offset] = $this->decode($offset, $depth + 1);
                     $list[] = $value;
                 }
 
@@ -278,7 +305,7 @@ final class MmdbReader
      *
      * @return array{0: mixed, 1: int}
      */
-    private function decodePointer(int $control, int $offset): array
+    private function decodePointer(int $control, int $offset, int $depth): array
     {
         $size  = ($control >> 3) & 0x3;
         $high  = $control & 0x7;
@@ -294,10 +321,19 @@ final class MmdbReader
         };
 
         // A pointer is relative to the data section, and it may point at
-        // another pointer — decode() handles that by recursing.
-        [$value] = $this->decode($this->dataStart() + $pointer);
+        // another pointer — decode() handles that by recursing, one level
+        // deeper each time, so a pointer cycle ends at MAX_DEPTH.
+        [$value] = $this->decode($this->dataStart() + $pointer, $depth + 1);
 
         return [$value, $after];
+    }
+
+    /** A map or array announcing more than {@see MAX_ENTRIES} entries is a broken file. */
+    private function assertEntries(int $size, int $offset): void
+    {
+        if ($size > self::MAX_ENTRIES) {
+            throw new \RuntimeException("MMDB-Container mit {$size} Eintraegen (hoechstens " . self::MAX_ENTRIES . ") bei {$offset}: {$this->file}");
+        }
     }
 
     /** @return array{0: int, 1: int} size and the offset after any size bytes */
@@ -335,6 +371,7 @@ final class MmdbReader
         }
 
         $start = $size - $tailLength + $at + strlen(self::MAGIC);
+        $this->budget = self::MAX_VALUES;
         [$meta] = $this->decode($start);
 
         if (!is_array($meta)) {

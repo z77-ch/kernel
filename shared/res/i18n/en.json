@@ -23,5 +23,6 @@
     "js.upload.flashMany": "{$count} files uploaded",
     "js.upload.count": "{$done} of {$total}",
     "js.upload.keepOpen": " · do not close",
-    "lang.fr": "French"
+    "lang.fr": "French",
+    "shared.translation.htmlKeyRefused": "The key «{$key}» ends in «Html»: its text is output as markup and belongs in the code (package or override), not in the translation tool."
 }

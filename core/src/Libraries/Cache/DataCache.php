@@ -23,17 +23,19 @@ namespace Z77\Core\Libraries\Cache;
  * CROSS-PROCESS INVALIDATION (CACHE-CLI-001): APCu is per process tree. A
  * CLI run (cron, z77-run, installer) has its own pool and cannot reach the
  * FPM pool with apcu_delete(). So every clearAllApcu() also touches a stamp
- * file on disk (var/cache/apcu.stamp), and each process compares that
+ * file on disk (var/lib/apcu.stamp), and each process compares that
  * file's mtime with the mtime it stored in ITS pool the last time it
  * synced — a newer file means "somebody else invalidated": wipe and resync.
- * One filemtime() per request.
+ * One filemtime() per request. A touch that fails is reported once per
+ * process (E_USER_WARNING with the path, CACHE-STAMP-WARN-001): the data
+ * write already succeeded, only the other process trees miss it.
  *
- * The stamp is RELEASE-LOCAL since ADR-035, and that is correct rather than a
- * compromise: web and cron resolve the same `ABS_BASE_PATH` (both go through
- * the symlink, both end at `releases/<name>`), so they share the stamp that
- * matters — while a cron running on the staging release no longer wipes
- * production's pool. It requires the cron entry to go THROUGH `current`, which
- * release-structure.md makes binding for other reasons already.
+ * The stamp lives in the SHARED `var/lib` (ADR-035 amendment 2026-12-12,
+ * CACHE-STAMP-SHARED-001): it follows the data, not the code. The pool stays
+ * per release (its prefix hashes the release path), but every release writes
+ * the same shared `data/` — a write on the staging release, a cron on any
+ * release or a rollback onto an old release's warm pool must all invalidate
+ * every release's pool. A release-local stamp reached only its own release.
  *
  * NO WRITE-BACK OF A STALE READ (CACHE-FLUSH-001): flush() runs at request end,
  * long after the values were read. A request that read the DMS ACL index while
@@ -44,12 +46,19 @@ namespace Z77\Core\Libraries\Cache;
  * and flush() writes only while it is unchanged — and takes back what it wrote
  * if the generation changed during the writes. A request that cleared the pool
  * itself (its in-process tiers dropped with it) adopts the new generation.
+ *
+ * NO READ ACROSS GENERATIONS (CACHE-GEN-ENVELOPE-001): every APCu value is an
+ * envelope `['g' => generation, 'v' => value]`, and get() takes a value only
+ * when its `g` is the request's generation. A clear() replaces the generation
+ * before it deletes the keys, so a request starting in between (or after a
+ * stale write that the retraction has not taken back yet) reads the old
+ * entries as misses instead of deriving new values from them. A value without
+ * an envelope (written before 2026-12-12) is a miss too.
  */
 class DataCache
 {
     private array $localCache = [];
     private array $toCache = [];
-    private array $debugStats = [];
     private int $defaultTTL = 31536000; // 1 year
     private string $poolPrefix;
     private ?string $stampPath = null;
@@ -78,12 +87,15 @@ class DataCache
     }
 
     /**
-     * Builds a stable, sanitized cache key from a class name and arbitrary components.
+     * Builds a stable cache key from a class name and arbitrary components.
+     * Each component is rawurlencode()d — lossless, so `a/b` and `a_b` stay two
+     * keys, and a `:` becomes `%3A`, so the `::` separator that clear() matches
+     * on cannot appear inside a component (CACHE-KEY-ENCODE-001).
      */
     public function generateKey(string $className, array $components = []): string
     {
         $safeComponents = array_map(
-            fn($c) => preg_replace('/[^a-zA-Z0-9_\-\.]/', '_', (string) $c),
+            fn($c) => rawurlencode((string) $c),
             $components
         );
         $key = "{$this->poolPrefix}::{$className}";
@@ -121,28 +133,27 @@ class DataCache
 
         // 1. Local request cache
         if (isset($this->localCache[$key])) {
-            if (defined('DEBUG') && DEBUG) {
-                $this->incrementDebug($key, 'local');
-            }
             return $this->localCache[$key];
         }
 
-        // 2. APCu
-        if (self::apcuOn()) {
-            $value = apcu_fetch($key, $success);
-            if ($success && $value !== false) {
-                $this->localCache[$key] = $value;
-                if (defined('DEBUG') && DEBUG) {
-                    $this->incrementDebug($key, 'apcu');
-                }
-                return $value;
+        // 2. APCu — only an envelope of this request's generation counts
+        //    (CACHE-GEN-ENVELOPE-001). An entry of an older generation is one a
+        //    clear() has not deleted yet; a value without an envelope is legacy.
+        if (self::apcuOn() && $this->generation !== null) {
+            $entry = apcu_fetch($key, $success);
+            if ($success
+                && is_array($entry)
+                && array_key_exists('g', $entry)
+                && array_key_exists('v', $entry)
+                && $entry['g'] === $this->generation
+                && $entry['v'] !== false
+            ) {
+                $this->localCache[$key] = $entry['v'];
+                return $entry['v'];
             }
         }
 
         // 3. Miss
-        if (defined('DEBUG') && DEBUG) {
-            $this->incrementDebug($key, 'miss');
-        }
         return null;
     }
 
@@ -167,7 +178,11 @@ class DataCache
             if (!isset($this->localCache[$key])) {
                 continue;
             }
-            apcu_store($key, $this->localCache[$key], $entry['ttl'] ?? $this->defaultTTL);
+            apcu_store(
+                $key,
+                ['g' => $this->generation, 'v' => $this->localCache[$key]],
+                $entry['ttl'] ?? $this->defaultTTL
+            );
             $written[] = $key;
         }
         // A clear() that ran DURING the writes replaced the generation before it
@@ -305,6 +320,12 @@ class DataCache
      * monotonic: filemtime has one-second resolution, so a touch within the
      * same second as the last sync would go unnoticed — hence max(now, old+1).
      * Our own pool is re-marked as in sync (it was just wiped by the caller).
+     *
+     * Two invalidators may compute the same value (read, compute, touch without
+     * a lock). Harmless: each one's data write precedes its stamp read, so a
+     * pool that synced to that value after the first touch re-reads data that
+     * already holds the second write; an invalidator that read the stamp after
+     * the first touch computes a higher value.
      */
     private function touchStamp(): void
     {
@@ -313,7 +334,20 @@ class DataCache
         }
         $next = max(time(), $this->stampMtime() + 1);
         if (!@touch($this->stampPath, $next)) {
-            return; // cache dir unwritable — same failure class as PageCache writes, must not kill the request
+            // Must not kill the request — the data write already succeeded. But the
+            // other process trees (cron vs web, other releases) keep their pool
+            // until the next successful touch: say so, once per process
+            // (CACHE-STAMP-WARN-001).
+            static $warned = false;
+            if (!$warned) {
+                $warned = true;
+                trigger_error(
+                    "DataCache: could not touch the APCu stamp {$this->stampPath} — other process trees "
+                    . 'keep their cached data until the next successful invalidation.',
+                    E_USER_WARNING
+                );
+            }
+            return;
         }
         if (self::apcuOn()) {
             apcu_store($this->stampKey(), $next, 0);
@@ -341,73 +375,5 @@ class DataCache
         $this->localCache = [];
         $this->toCache    = [];
         $this->touchStamp();
-    }
-
-    /**
-     * Emits a debug snapshot of APCu state and per-key local/apcu/miss counters
-     * via the global debug() helper.
-     */
-    public function debug(string $message = '', bool $limited = true): void
-    {
-        if (!self::apcuOn()) {
-            debug('APCu is not installed or enabled.');
-            return;
-        }
-
-        $cacheInfo = apcu_cache_info($limited);
-        $smaInfo   = apcu_sma_info(true);
-
-        $numEntries = $cacheInfo['num_entries'] ?? 0;
-        $memSize    = $smaInfo['seg_size']      ?? 0;
-        $memFree    = $smaInfo['avail_mem']     ?? 0;
-        $memUsed    = $memSize - $memFree;
-        $startTime  = $cacheInfo['start_time']  ?? 0;
-        $liveTime   = time() - $startTime;
-
-        $keys = [];
-        foreach ($cacheInfo['cache_list'] ?? [] as $entry) {
-            $keys[] = [
-                'key'         => $entry['info']     ?? '',
-                'filename'    => $entry['filename'] ?? '',
-                'type'        => $entry['type']     ?? '',
-                'mem_size'    => $entry['mem_size'] ?? 0,
-                'num_hits'    => $entry['num_hits'] ?? 0,
-                'creation_ts' => date('Y-m-d H:i:s', ($entry['creation_time'] ?? 0)),
-                'access_ts'   => $entry['access_time'] ?? 0,
-                'value'       => apcu_fetch($entry['info']) ?? 'nope',
-            ];
-        }
-
-        $debugStats = [];
-        foreach ($this->debugStats as $key => $stats) {
-            $debugStats[] = sprintf(
-                '%-40s | local: %3d | apcu: %3d | miss: %3d',
-                $key,
-                $stats['local'] ?? 0,
-                $stats['apcu']  ?? 0,
-                $stats['miss']  ?? 0
-            );
-        }
-
-        debug($message, [
-            'debugStats' => $debugStats,
-            'summary'    => [
-                'start_time'   => date('Y-m-d H:i:s', $startTime),
-                'live_time'    => $liveTime,
-                'total_keys'   => $numEntries,
-                'total_memory' => $memSize,
-                'used_memory'  => $memUsed,
-                'free_memory'  => $memFree,
-            ],
-            'keys' => $keys,
-        ]);
-    }
-
-    private function incrementDebug(string $key, string $source): void
-    {
-        if (!isset($this->debugStats[$key])) {
-            $this->debugStats[$key] = ['local' => 0, 'apcu' => 0, 'file' => 0, 'miss' => 0];
-        }
-        $this->debugStats[$key][$source]++;
     }
 }

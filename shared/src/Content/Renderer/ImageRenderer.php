@@ -4,6 +4,7 @@ namespace Z77\Shared\Content\Renderer;
 
 use Z77\Shared\Content\BlockRenderer;
 use Z77\Shared\Content\InlineMarkdown;
+use Z77\Shared\Security\LocalPath;
 
 /**
  * { "type": "image", "src": "/...", "alt": "...", "caption": "..."? }
@@ -54,7 +55,8 @@ final class ImageRenderer implements BlockRenderer
         $escaped = htmlspecialchars($src, ENT_QUOTES, 'UTF-8');
 
         if ($src[0] === '/') {
-            return $escaped; // site-relative
+            // site-relative only through LocalPath: not //host, /\host (CONTENT-LOCALPATH-001)
+            return LocalPath::isLocal($src) ? $escaped : null;
         }
         $lower = strtolower($src);
         if (str_starts_with($lower, 'http://') || str_starts_with($lower, 'https://')) {

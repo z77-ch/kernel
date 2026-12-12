@@ -26,10 +26,28 @@ use Z77\Core\Http\Response\HtmlResponse;
  *
  * Skip policy (no cache for POST, authenticated users, query strings, etc.)
  * is the caller's responsibility. PageCache itself is a dumb store.
+ *
+ * GENERATION (PAGE-CACHE-GEN-001): a render that started before an
+ * invalidation must not be stored after it — it may show content that was
+ * just unpublished, and would live on for a full TTL. The marker file
+ * `{cacheDir}/pages.generation` carries the generation in its mtime. Every
+ * clearAll() / invalidate*() moves it FIRST (strictly monotonic,
+ * max(now, old+1)) and deletes afterwards; the Dispatcher reads it with
+ * generation() before the action runs and hands it to set(), which writes
+ * nothing when the marker moved and takes its file back when the marker moved
+ * during the rename — the pattern of DataCache's CACHE-FLUSH-001. The same
+ * marker keeps the mtime ETag strictly increasing across invalidations:
+ * set() dates the entry to max(now, marker+1), so a page rewritten in the
+ * same second as the invalidation never repeats the previous ETag.
+ *
+ * LINKS (PAGE-CACHE-GEN-001, EXT-CACHE-06): deleting never descends into a
+ * link — a symlink or an NTFS junction inside `pages/` is removed itself, its
+ * target is left alone; a `pages/` root that is a link is refused.
  */
 class PageCache
 {
     private const SUB_DIR    = 'pages';
+    private const MARKER     = 'pages.generation';
     private const HEADER_PFX = '<!--z77-cache: expires=';
     private const HEADER_SFX = '-->';
 
@@ -115,11 +133,22 @@ class PageCache
      * directory and then renamed onto the target. POSIX guarantees a single
      * filesystem rename is atomic; concurrent readers always see either the
      * old file or the fully-written new one, never a partially written one.
+     *
+     * $generation is the marker the caller read with generation() BEFORE it
+     * rendered. When the marker moved since, nothing is written and null is
+     * returned; when it moves during the rename, the file is taken back and
+     * null is returned (PAGE-CACHE-GEN-001). Without it no check is made.
      */
-    public function set(PageIdentity $identity, HtmlResponse $response, int $ttl): int
+    public function set(PageIdentity $identity, HtmlResponse $response, int $ttl, ?int $generation = null): ?int
     {
         if ($ttl <= 0) {
             throw new \InvalidArgumentException("PageCache::set() requires ttl > 0, got {$ttl}");
+        }
+
+        // An invalidation ran since the caller started rendering: what it rendered
+        // may be exactly what was invalidated.
+        if ($generation !== null && $this->generation() !== $generation) {
+            return null;
         }
 
         $file = $this->pathFor($identity);
@@ -135,9 +164,18 @@ class PageCache
         if (file_put_contents($tmp, $payload) === false) {
             throw new \RuntimeException("PageCache: could not write {$tmp}");
         }
+        // The ETag is the mtime: date the entry after the last invalidation, so a
+        // page rewritten in the same second never repeats the previous ETag.
+        @touch($tmp, max(time(), $this->generation() + 1));
         if (!rename($tmp, $file)) {
             @unlink($tmp);
             throw new \RuntimeException("PageCache: could not rename {$tmp} to {$file}");
+        }
+        // An invalidation that moved the marker after the check above may have
+        // passed this directory before the rename: take the file back.
+        if ($generation !== null && $this->generation() !== $generation) {
+            @unlink($file);
+            return null;
         }
 
         clearstatcache(true, $file);
@@ -153,6 +191,7 @@ class PageCache
      */
     public function invalidate(PageIdentity $identity): void
     {
+        $this->advanceGeneration();
         $file = $this->pathFor($identity);
         if (is_file($file)) {
             @unlink($file);
@@ -165,6 +204,7 @@ class PageCache
      */
     public function invalidateController(string $module, string $group, string $controller): void
     {
+        $this->advanceGeneration();
         $root = $this->root();
         if (!is_dir($root)) {
             return;
@@ -186,6 +226,7 @@ class PageCache
      */
     public function invalidateGroup(string $module, string $group): void
     {
+        $this->advanceGeneration();
         $root = $this->root();
         if (!is_dir($root)) {
             return;
@@ -207,6 +248,7 @@ class PageCache
      */
     public function invalidateModule(string $module): void
     {
+        $this->advanceGeneration();
         $root = $this->root();
         if (!is_dir($root)) {
             return;
@@ -224,14 +266,58 @@ class PageCache
 
     /**
      * Removes every cached page. Used during full cache wipes (e.g. deploys).
+     *
+     * @throws \RuntimeException when `pages/` is a link — never delete outside `var/cache`
      */
     public function clearAll(): void
     {
+        $this->advanceGeneration();
         $root = $this->root();
+        if (self::isLink($root)) {
+            throw new \RuntimeException("PageCache: {$root} is a link — refusing to clear through it.");
+        }
         if (!is_dir($root)) {
             return;
         }
         $this->rrmdir($root, keepRoot: true);
+    }
+
+    /**
+     * The page-cache generation: the marker's mtime, 0 when there is none yet.
+     * Read it before rendering and pass it to set() (PAGE-CACHE-GEN-001).
+     */
+    public function generation(): int
+    {
+        $marker = $this->markerPath();
+        clearstatcache(true, $marker);
+        $mtime = @filemtime($marker);
+        return $mtime === false ? 0 : $mtime;
+    }
+
+    /**
+     * Moves the marker — strictly monotonic, because filemtime has one-second
+     * resolution: max(now, old+1). Runs BEFORE anything is deleted, so a set()
+     * racing the deletion either sees the new marker or wrote a file the
+     * deletion still finds. An unwritable cache directory fails set() too —
+     * same failure class, must not kill the caller.
+     */
+    private function advanceGeneration(): void
+    {
+        if ($this->absCacheDir === '') {
+            return;
+        }
+        $marker = $this->markerPath();
+        $dir    = dirname($marker);
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0777, true);
+        }
+        @touch($marker, max(time(), $this->generation() + 1));
+        clearstatcache(true, $marker);
+    }
+
+    private function markerPath(): string
+    {
+        return rtrim($this->absCacheDir, '/') . '/' . self::MARKER;
     }
 
     private function pathFor(PageIdentity $id): string
@@ -265,14 +351,27 @@ class PageCache
         return (int) $raw;
     }
 
+    /**
+     * Deletes a directory tree. A link (symlink or NTFS junction) is removed
+     * itself and never descended into — its target lies outside the cache
+     * (EXT-CACHE-06).
+     */
     private function rrmdir(string $path, bool $keepRoot = false): void
     {
+        if (self::isLink($path)) {
+            if (!$keepRoot) {
+                self::removeLink($path);
+            }
+            return;
+        }
         foreach (scandir($path) ?: [] as $entry) {
             if ($entry === '.' || $entry === '..') {
                 continue;
             }
             $full = $path . '/' . $entry;
-            if (is_dir($full)) {
+            if (self::isLink($full)) {
+                self::removeLink($full);
+            } elseif (is_dir($full)) {
                 $this->rrmdir($full);
             } else {
                 @unlink($full);
@@ -281,5 +380,42 @@ class PageCache
         if (!$keepRoot) {
             @rmdir($path);
         }
+    }
+
+    /**
+     * True for a symlink, and on Windows also for an NTFS junction, which
+     * is_link() does not report (the development platform; `mklink /J` needs no
+     * privileges, a symlink does). A junction is a directory whose real path is
+     * not its parent's real path plus its own name.
+     */
+    private static function isLink(string $path): bool
+    {
+        clearstatcache(true, $path);
+        $isLink = is_link($path);
+        // On Windows is_link() leaves a stat-cache entry that makes the next
+        // is_dir() on a junction answer false — drop it.
+        clearstatcache(true, $path);
+        if ($isLink) {
+            return true;
+        }
+        if (DIRECTORY_SEPARATOR !== '\\' || !is_dir($path)) {
+            return false;
+        }
+        $real   = realpath($path);
+        $parent = realpath(dirname($path));
+        if ($real === false || $parent === false) {
+            return true; // unresolvable — treat as a link, never descend
+        }
+        $norm = static fn(string $p): string => strtolower(rtrim(str_replace('\\', '/', $p), '/'));
+        return $norm($real) !== $norm($parent) . '/' . strtolower(basename($path));
+    }
+
+    /** Removes the link itself — a symlink via unlink(), a junction or directory symlink via rmdir(). */
+    private static function removeLink(string $path): void
+    {
+        if (!@unlink($path)) {
+            @rmdir($path);
+        }
+        clearstatcache(true, $path);
     }
 }

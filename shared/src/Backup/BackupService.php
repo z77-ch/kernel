@@ -49,8 +49,15 @@ final class BackupService
      * `logs/` is deliberately NOT under `var/` and NOT excluded: it carries the
      * form log (FormLog — submitted enquiries), which is a record and belongs in
      * the archive.
+     *
+     * `.git`, `.vscode`, `.claude` (BACKUP-SCOPE-001, 2026-12-12): development
+     * metadata — repository history, editor workspace (`sftp.json` with host and
+     * user), assistant settings. Nothing an installation needs to come back, and
+     * some of it is credentials. A default, so an operator may take one back into
+     * the archive; seed-once, so an existing installation adds them to its own
+     * `fullExcludes` by hand (the BACKUP-LIB-001 shape).
      */
-    private const DEFAULT_EXCLUDES  = ['vendor', 'node_modules', 'backup', 'var'];
+    private const DEFAULT_EXCLUDES  = ['vendor', 'node_modules', 'backup', 'var', '.git', '.vscode', '.claude'];
 
     /**
      * Never part of a data backup, relative to `data/`: the job runtime state
@@ -157,34 +164,139 @@ final class BackupService
         $startedAt = microtime(true);
         $dir       = $this->history()->typeDir($type);
         $this->ensureDir($dir);
-        $this->sweepOrphans($dir);
 
-        $zipPath = $dir . '/' . date('Y-m-d_His') . '_' . $type->value . '.zip';
+        // One run per type at a time, across every entry point (BACKUP-LOCK-001).
+        $lock = $this->acquireLock($type);
+        try {
+            $this->sweepOrphans($dir);
 
-        $files = match ($type) {
-            BackupType::Data => (new ZipArchiver())->zipDirectory($this->baseDir . '/data', $zipPath, self::DATA_EXCLUDES),
-            BackupType::Full => $this->runFullBackup($zipPath),
-            BackupType::Db   => $this->runDbBackup($zipPath),
-        };
+            $zipPath  = $this->reserveArchivePath($dir, $type);
+            $archiver = new ZipArchiver($this->allowedRoots());
 
-        $this->writeMeta($zipPath, [
-            'trigger'          => $trigger,
-            'started_at'       => date('c', (int)$startedAt),
-            'duration_seconds' => round(microtime(true) - $startedAt, 2),
-            'status'           => 'ok',
-            'files'            => $files,
-        ]);
+            // Private at creation (BACKUP-PERMS-001): the dump and the scratch
+            // archive are the whole installation in the clear. The mask covers
+            // this process and the dump client it starts; the deny file and the
+            // directories are created before it, the sidecar after it.
+            $previousUmask = umask(0077);
+            try {
+                $files = match ($type) {
+                    BackupType::Data => $archiver->zipDirectory($this->baseDir . '/data', $zipPath, self::DATA_EXCLUDES),
+                    BackupType::Full => $this->runFullBackup($archiver, $zipPath),
+                    BackupType::Db   => $this->runDbBackup($archiver, $zipPath),
+                };
+            } finally {
+                umask($previousUmask);
+            }
+            // Owner read/write, group read: a cron and a web process of one shared
+            // group can both serve the archive; nobody else (backup.md BACKUP-PERMS-001).
+            @chmod($zipPath, 0640);
 
-        $this->applyRetention($type);
+            $meta = [
+                'trigger'          => $trigger,
+                'started_at'       => date('c', (int)$startedAt),
+                'duration_seconds' => round(microtime(true) - $startedAt, 2),
+                'status'           => 'ok',
+                'files'            => $files,
+            ];
+            $skipped = $archiver->skippedOutside();
+            if ($skipped !== []) {
+                // BACKUP-SYMLINK-002: a link out of the installation is not followed.
+                $meta['skipped_outside'] = $skipped;
+                error_log('[backup] ' . $type->value . ': ' . count($skipped)
+                    . ' linked entries resolve outside the installation and were skipped: '
+                    . implode(', ', array_slice($skipped, 0, 10)));
+            }
+            $this->writeMeta($zipPath, $meta);
 
-        $scan = $this->history()->scan($type);
-        foreach ($scan as $entry) {
-            if ($entry->getFileName() === basename($zipPath)) {
-                return $entry;
+            $this->applyRetention($type);
+
+            $scan = $this->history()->scan($type);
+            foreach ($scan as $entry) {
+                if ($entry->getFileName() === basename($zipPath)) {
+                    return $entry;
+                }
+            }
+            // Unreachable unless retention 0-length-deleted the fresh archive.
+            throw new \RuntimeException('Backup archive vanished after creation: ' . basename($zipPath));
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+    }
+
+    /**
+     * The type's lock in the shared backup root (`<backupRoot>/.<type>.lock`,
+     * BACKUP-LOCK-001). The job runner's per-job lock covers only scheduled runs;
+     * the CLI, the backend button and the restore's safety backup all reach
+     * {@see run()} directly, so the coordination lives here. Non-blocking: a
+     * second run of the same type is refused, not queued. An OS lock frees itself
+     * when the process dies; the file is never deleted (the JobLock reasoning).
+     *
+     * @return resource
+     * @throws BackupRunningException when another process holds the lock
+     */
+    private function acquireLock(BackupType $type)
+    {
+        $path   = $this->backupRoot() . '/.' . $type->value . '.lock';
+        $handle = @fopen($path, 'c');
+        if ($handle === false) {
+            throw new \RuntimeException("Cannot open the backup lock file: {$path}");
+        }
+        if (!flock($handle, LOCK_EX | LOCK_NB)) {
+            fclose($handle);
+            throw new BackupRunningException(
+                "A '{$type->value}' backup is already running — try again when it has finished."
+            );
+        }
+
+        return $handle;
+    }
+
+    /**
+     * The final archive path, unique for this run (BACKUP-LOCK-001). Called under
+     * the type lock: a second run within the same second takes the next free
+     * second, so the name format — and with it the history pattern and retention,
+     * which read the time from the name — stays exactly as it was.
+     */
+    private function reserveArchivePath(string $dir, BackupType $type): string
+    {
+        $time = time();
+        do {
+            $path = $dir . '/' . date('Y-m-d_His', $time) . '_' . $type->value . '.zip';
+            $time++;
+        } while (file_exists($path));
+
+        return $path;
+    }
+
+    /**
+     * Where a followed link may lead (BACKUP-SYMLINK-002): the project root and,
+     * in the release layout (`<base>/releases/<name>`, release-structure.md), the
+     * layout's `<base>/shared/` — the stores the release's signposts point at
+     * (`data`, `config/client`, `logs`, `public/media` …). The runtime has no copy
+     * of `.releases/target.json`, so the shared root is derived from the layout,
+     * not read from a list. Anything else a link reaches is skipped.
+     *
+     * @return list<string>
+     */
+    private function allowedRoots(): array
+    {
+        $roots = [$this->baseDir];
+        $real  = realpath($this->baseDir);
+        if ($real !== false) {
+            $real = str_replace('\\', '/', $real);
+            if (basename(dirname($real)) === 'releases' && is_dir(dirname($real, 2) . '/shared')) {
+                $roots[] = dirname($real, 2) . '/shared';
             }
         }
-        // Unreachable unless retention 0-length-deleted the fresh archive.
-        throw new \RuntimeException('Backup archive vanished after creation: ' . basename($zipPath));
+
+        return $roots;
+    }
+
+    /** This run's own dump file beside the archive: `<final>.zip.<random>.sql` (BACKUP-LOCK-001). */
+    private function scratchSqlPath(string $zipPath): string
+    {
+        return $zipPath . '.' . bin2hex(random_bytes(6)) . '.sql';
     }
 
     /** Deletes one backup (archive + meta sidecar). Unknown names are rejected upstream. */
@@ -268,7 +380,7 @@ final class BackupService
         return $excludes;
     }
 
-    private function runDbBackup(string $zipPath): int
+    private function runDbBackup(ZipArchiver $archiver, string $zipPath): int
     {
         if (!$this->isDatabaseConfigured()) {
             throw new \RuntimeException(
@@ -276,11 +388,11 @@ final class BackupService
             );
         }
 
-        $sqlFile = $zipPath . '.sql';
+        $sqlFile = $this->scratchSqlPath($zipPath);
 
         try {
             $this->dumpDatabase($sqlFile);
-            return (new ZipArchiver())->zipFile($sqlFile, $zipPath, basename($zipPath, '.zip') . '.sql');
+            return $archiver->zipFile($sqlFile, $zipPath, basename($zipPath, '.zip') . '.sql');
         } finally {
             @unlink($sqlFile);
         }
@@ -300,19 +412,19 @@ final class BackupService
      * `.tmp`-then-rename write as the tree; it is removed afterwards — the
      * archive is the only copy.
      */
-    private function runFullBackup(string $zipPath): int
+    private function runFullBackup(ZipArchiver $archiver, string $zipPath): int
     {
         if (!$this->isDatabaseConfigured()) {
-            return (new ZipArchiver())->zipDirectory($this->baseDir, $zipPath, $this->fullExcludes());
+            return $archiver->zipDirectory($this->baseDir, $zipPath, $this->fullExcludes());
         }
 
-        $sqlFile = $zipPath . '.sql';
+        $sqlFile = $this->scratchSqlPath($zipPath);
 
         try {
             $this->dumpDatabase($sqlFile);
             $entryName = 'database/' . trim((string)$this->database['name']) . '.sql';
 
-            return (new ZipArchiver())->zipDirectory(
+            return $archiver->zipDirectory(
                 $this->baseDir,
                 $zipPath,
                 $this->fullExcludes(),
@@ -405,7 +517,8 @@ final class BackupService
      */
     private function ensureDir(string $dir): void
     {
-        if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) {
+        // 0750 (BACKUP-PERMS-001): the archives are for the installation's owner and its group.
+        if (!is_dir($dir) && !mkdir($dir, 0750, true) && !is_dir($dir)) {
             throw new \RuntimeException("Failed to create backup directory: {$dir}");
         }
 
@@ -430,7 +543,9 @@ final class BackupService
     private function sweepOrphans(string $dir): void
     {
         $cutoff = time() - self::ORPHAN_AGE_SECONDS;
-        foreach (array_merge(glob($dir . '/*.zip.sql') ?: [], glob($dir . '/*.zip.tmp') ?: []) as $orphan) {
+        // `*.zip*.sql` / `*.zip*.tmp`: the per-run names (`<final>.zip.<random>.sql`, BACKUP-LOCK-001)
+        // and the shared names runs used before 2026-12-12.
+        foreach (array_merge(glob($dir . '/*.zip*.sql') ?: [], glob($dir . '/*.zip*.tmp') ?: []) as $orphan) {
             $mtime = @filemtime($orphan);
             if ($mtime !== false && $mtime < $cutoff && !@unlink($orphan)) {
                 error_log('[backup] cannot remove a leftover of an aborted run: ' . $orphan);

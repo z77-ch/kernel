@@ -11,8 +11,8 @@ use Z77\Core\Libraries\Cache\DataCache,
  * CacheManager
  *
  * Facade over the framework's cache pools. Holds one pool per use case and
- * delegates lifecycle calls (cache directory setup, deferred writes, debug
- * output) to whichever pool needs them.
+ * delegates lifecycle calls (cache directory setup, deferred writes) to
+ * whichever pool needs them.
  *
  * Pools:
  *   - data() — two-tier (local → APCu) for structured data
@@ -26,6 +26,9 @@ use Z77\Core\Libraries\Cache\DataCache,
  */
 class CacheManager
 {
+    /** File name of the cross-process APCu stamp inside the shared `var/lib` (CACHE-STAMP-SHARED-001). */
+    private const APCU_STAMP_FILE = 'apcu.stamp';
+
     private DataCache $data;
     private PageCache $page;
     private GeneratedPhpCache $generatedPhp;
@@ -62,6 +65,14 @@ class CacheManager
      * rather than read from config. A relative path is rejected instead of being
      * silently anchored: an installation that still passes the pre-ADR-035
      * `lib/cache` must fail loudly, not resume caching into the shared store.
+     *
+     * The APCu stamp is NOT in the cache directory: it goes to the shared
+     * `var/lib` next to it (`var/lib/apcu.stamp`, ADR-035 amendment 2026-12-12,
+     * CACHE-STAMP-SHARED-001) — the stamp follows the data, which every
+     * release shares, not the code. `var/lib` is a link to `shared/var/lib`
+     * in the release layout (made by deploy.php); elsewhere it is created
+     * here. A directory that cannot be created (a dangling link) is left to
+     * DataCache, which reports the failed touch.
      */
     public function setCacheDir(string $absCacheDir): void
     {
@@ -83,7 +94,11 @@ class CacheManager
         $this->absCacheDir = $absCacheDir;
         $this->page->setCacheDir($absCacheDir);
         $this->generatedPhp->setCacheDir($absCacheDir);
-        $this->data->setStampPath($absCacheDir . '/apcu.stamp');
+        $stampDir = dirname($absCacheDir) . '/lib';
+        if (!is_dir($stampDir)) {
+            @mkdir($stampDir, 0755, true);
+        }
+        $this->data->setStampPath($stampDir . '/' . self::APCU_STAMP_FILE);
     }
 
     /**
@@ -105,13 +120,5 @@ class CacheManager
     public function clearAllApcu(): void
     {
         $this->data->clearAllApcu();
-    }
-
-    /**
-     * Emits a debug snapshot of cache state via the global debug() helper.
-     */
-    public function debug(string $message = '', bool $limited = true): void
-    {
-        $this->data->debug($message, $limited);
     }
 }

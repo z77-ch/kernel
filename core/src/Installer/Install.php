@@ -1375,7 +1375,7 @@ class Install
         }
         $content .= "];\n";
 
-        $this->writeFile($dir, $name, $content);
+        $this->writePrivateFile($dir, $name, $content);
     }
 
     private function writeModuleManagerConfig(): void
@@ -1401,7 +1401,7 @@ class Install
         }
         $content .= "    ],\n];\n";
 
-        $this->writeFile($dir, $name, $content);
+        $this->writePrivateFile($dir, $name, $content);
     }
 
     /**
@@ -1431,7 +1431,7 @@ class Install
         }
         $content .= "];\n";
 
-        $this->writeFile($dir, $name, $content);
+        $this->writePrivateFile($dir, $name, $content);
     }
 
     /**
@@ -1462,7 +1462,7 @@ class Install
         }
         $content .= "];\n";
 
-        $this->writeFile($dir, $name, $content);
+        $this->writePrivateFile($dir, $name, $content);
     }
 
     /**
@@ -1503,7 +1503,7 @@ class Install
         }
         $content .= "];\n";
 
-        $this->writeFile($dir, $name, $content);
+        $this->writePrivateFile($dir, $name, $content);
     }
 
     /**
@@ -1596,7 +1596,7 @@ class Install
         }
         $content .= "];\n";
 
-        $this->writeFile($dir, $name, $content);
+        $this->writePrivateFile($dir, $name, $content);
     }
 
     private function writeMailConfig(): void
@@ -1619,7 +1619,7 @@ class Install
         }
         $content .= "];\n";
 
-        $this->writeFile($dir, $name, $content);
+        $this->writePrivateFile($dir, $name, $content);
     }
 
     private function writeFileFinderConfig(): void
@@ -1656,7 +1656,7 @@ class Install
 
         $content .= "    ],\n];\n";
 
-        $this->writeFile($dir, $name, $content);
+        $this->writePrivateFile($dir, $name, $content);
     }
     /**
      * Exports a value as PHP source code using `[]` short-array syntax instead of array().
@@ -2140,7 +2140,7 @@ class Install
         ]];
 
         $json = json_encode($admin, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n";
-        $this->writeFile($authDir, self::BACKEND_USERS_FILE, $json);
+        $this->writePrivateFile($authDir, self::BACKEND_USERS_FILE, $json);
         $this->io->write('   ✓ Admin account created → ' . self::AUTH_DIR . '/' . self::BACKEND_USERS_FILE);
         return true;
     }
@@ -2207,7 +2207,7 @@ class Install
         }
 
         $token = bin2hex(random_bytes(32));
-        $this->writeFile(dirname($tokenFile), basename($tokenFile), $token . "\n");
+        $this->writePrivateFile(dirname($tokenFile), basename($tokenFile), $token . "\n");
 
         // Mid-run on purpose short: composer output follows. The how-to is the closing
         // notice (reportPendingAdminSetup()), the last lines of the run.
@@ -2443,6 +2443,26 @@ class Install
         if (file_put_contents($path, $content) === false) {
             throw new \RuntimeException("Failed to write file: {$path}");
         }
+    }
+
+    /**
+     * {@see writeFile()} for a file that carries a secret — the setup token, the
+     * backend user store, the generated configs (INST-PERMS-001): created under a
+     * 0027 mask and set to 0640 right after, so it is never readable by «others»,
+     * whatever the host's umask. Owner and group read it: when deploy, web and cron
+     * run as different identities they share one group (installer.md). Windows
+     * knows no group/other bits — chmod only toggles read-only there, so its
+     * result is not checked (the `@chmod` of TotpVault / MysqlDefaultsFile).
+     */
+    private function writePrivateFile(string $dir, string $fileName, string $content): void
+    {
+        $previousUmask = umask(0027);
+        try {
+            $this->writeFile($dir, $fileName, $content);
+        } finally {
+            umask($previousUmask);
+        }
+        @chmod($this->trailingSlash($dir) . $fileName, 0640);
     }
 
     private function trailingSlash(string $path): string

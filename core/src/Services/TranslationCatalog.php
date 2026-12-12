@@ -2,6 +2,7 @@
 
 namespace Z77\Core\Services;
 
+use Z77\Core\DI;
 use Z77\Core\Libraries\CacheManager;
 use Z77\Persistence\File\Storage\FileStorage;
 
@@ -116,6 +117,13 @@ class TranslationCatalog
         $key = trim($key);
         if (!preg_match(self::UI_KEY_PATTERN, $key)) {
             return ['Ungültiger Schlüssel «' . $key . '» — erwartet wird ein Namespace wie «nav.home».'];
+        }
+        // A `…Html` key is printed raw (translation.md rules): its markup is developer
+        // territory — package or override code, never a runtime override written here
+        // (ADR-056 addendum 2026-12-12, TRANS-HTML-KEYS-001). A delete stays allowed: it
+        // only brings the package value back.
+        if (str_ends_with($key, 'Html')) {
+            return [DI::getTranslator()->t('shared.translation.htmlKeyRefused', ['key' => $key])];
         }
 
         $default   = $this->i18n->getDefaultLanguage();

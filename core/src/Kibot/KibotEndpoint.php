@@ -37,12 +37,17 @@ final class KibotEndpoint
     /**
      * @param string $topicsKey session key of the topics of the last answer; a second bot
      *                          on the same session (the backend assistant) uses its own
+     * @param string $audience  who asks — {@see Guard::AUDIENCE_PUBLIC} (the website bot: the
+     *                          global daily cap and the concurrency slots) or
+     *                          {@see Guard::AUDIENCE_ASSISTANT} (its own daily cap,
+     *                          KIBOT-STAFF-CAP-001)
      */
     public function __construct(
         private Config $config,
         private string $baseDir,
         private ?Transport $transport = null,
         private string $topicsKey = self::TOPICS_KEY,
+        private string $audience = Guard::AUDIENCE_PUBLIC,
     ) {}
 
     /**
@@ -170,8 +175,12 @@ final class KibotEndpoint
             return;
         }
 
+        // A variable, not a temporary: the Guard lives as long as this method, so a public
+        // question holds its concurrency slot until the answer is done (KIBOT-CONCURRENCY-001);
+        // its destructor releases the slot on every way out.
+        $guard = new Guard($this->config, $session, $this->path('rateDir'), null, $this->audience);
         try {
-            $messages = (new Guard($this->config, $session, $this->path('rateDir')))->check($body, $ip);
+            $messages = $guard->check($body, $ip);
         } catch (GuardException $e) {
             $fail($e->key);
             return;

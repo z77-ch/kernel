@@ -10,7 +10,9 @@
  * context — whoever can run PHP against the project files may back them up.
  * Output is one line per run (cron-mail friendly); exit 0 = ok, 1 = error.
  * `db` without a configured database is a no-op note, exit 0 — so one cron
- * line fits every installation.
+ * line fits every installation. A backup of the same type already running
+ * (backend, job, restore safety backup) is refused with its message, exit 1
+ * (BackupService lock, backup.md BACKUP-LOCK-001).
  */
 
 if (PHP_SAPI !== 'cli') {

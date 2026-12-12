@@ -2,6 +2,9 @@
 
 namespace Z77\Shared\Content;
 
+use Z77\Core\Config\AuthRole;
+use Z77\Shared\Security\LocalPath;
+
 /**
  * Content variants and their preview (ADR-044 addendum "Variants").
  *
@@ -74,6 +77,11 @@ final class ContentPreview
      * none. Read from the query string only — never from a cookie or the session
      * (through Request, Rule 4). Without a request (a job, the CLI building a
      * link with localizedUrl()) there is no preview.
+     *
+     * A version key (history, {@see isVersionKey()}) counts only for a signed-in
+     * user with at least `editor`; for anyone else it is treated as absent — the
+     * page shows live, a withdrawn page stays gone (ADR-044 addendum 2026-12-12,
+     * CONTENT-VERSION-GATE-001). Variant keys stay public and shareable.
      */
     public static function key(): ?string
     {
@@ -86,8 +94,21 @@ final class ContentPreview
             return null;
         }
         $key = self::normalize($raw);
+        if ($key === '') {
+            return null;
+        }
 
-        return $key !== '' ? $key : null;
+        return self::isVersionKey($key) && !self::editorSignedIn() ? null : $key;
+    }
+
+    /** Is the request's user an editor or higher? false without an auth service (a job, the CLI). */
+    private static function editorSignedIn(): bool
+    {
+        try {
+            return \Z77\Core\DI::getAuthService()->getCurrentUser()->hasAtLeast(AuthRole::EDITOR);
+        } catch (\RuntimeException) {
+            return false;
+        }
     }
 
     /**
@@ -118,11 +139,13 @@ final class ContentPreview
 
     /**
      * $url with `preview=<key>` added to its query string — before a #fragment,
-     * and not twice. $key null returns the URL unchanged.
+     * and not twice. $key null returns the URL unchanged, and so does a URL that
+     * is no LocalPath site path: a preview key never rides to another host
+     * (CONTENT-LOCALPATH-001).
      */
     public static function carry(string $url, ?string $key): string
     {
-        if ($key === null || $key === '') {
+        if ($key === null || $key === '' || !LocalPath::isLocal($url)) {
             return $url;
         }
 

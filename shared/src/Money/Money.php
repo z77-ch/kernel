@@ -32,10 +32,18 @@ final class Money
         public readonly string $currency,
     ) {}
 
-    /** @param int $minor amount in minor units (1250 = 12.50) */
+    /**
+     * @param int $minor amount in minor units (1250 = 12.50); PHP_INT_MIN is refused — its magnitude
+     *                   is no int, so abs(), negate() and the formatting could not handle it (MONEY-INT-MIN-001)
+     */
     public static function of(mixed $minor, string $currency): self
     {
-        return new self(self::requireInt($minor, 'minor'), self::requireCurrency($currency));
+        $minor = self::requireInt($minor, 'minor');
+        if ($minor === PHP_INT_MIN) {
+            throw new \OverflowException('Money: PHP_INT_MIN minor units are outside the supported range');
+        }
+
+        return new self($minor, self::requireCurrency($currency));
     }
 
     public static function zero(string $currency): self

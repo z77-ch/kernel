@@ -44,9 +44,13 @@ return [
     // without an edit here; the backup dir itself is always excluded (recursion
     // guard), listing it here just documents that. `logs/` stays IN the archive —
     // it carries the form log, which is a record (ADR-035).
+    // .git, .vscode and .claude are development metadata (history, the editor's
+    // sftp.json with host and user, assistant settings) — not part of an
+    // installation, partly credentials (backup.md BACKUP-SCOPE-001, 2026-12-12).
     // ⚠️ Seed-once: an installation created before ADR-035 still says 'lib' here
-    // and must be edited by hand, otherwise its full archive carries all of var/.
-    'fullExcludes' => ['vendor', 'node_modules', 'backup', 'var'],
+    // and must be edited by hand, otherwise its full archive carries all of var/;
+    // one created before 2026-12-12 lacks the three development directories.
+    'fullExcludes' => ['vendor', 'node_modules', 'backup', 'var', '.git', '.vscode', '.claude'],
 
     // The `db` backup type dumps the database of config/client/database.inc.php
     // — the ONE connection config (ADR-039 decision 4); host and database name

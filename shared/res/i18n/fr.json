@@ -22,5 +22,6 @@
     "js.upload.flashOne": "Fichier téléversé",
     "js.upload.flashMany": "{$count} fichiers téléversés",
     "js.upload.count": "{$done} sur {$total}",
-    "js.upload.keepOpen": " · ne pas fermer"
+    "js.upload.keepOpen": " · ne pas fermer",
+    "shared.translation.htmlKeyRefused": "La clé «{$key}» se termine par «Html» : son texte est rendu comme balisage et appartient au code (paquet ou override), pas à l’outil de traduction."
 }

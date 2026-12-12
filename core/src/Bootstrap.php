@@ -143,8 +143,10 @@ class Bootstrap
         define('CANONICAL_BASE_URL', rtrim(trim((string)$systemConfig->getCanonicalBaseUrl('')), '/'));
 
         // Release-local, for the same reason as ABS_STATE_PATH above: rendered pages
-        // and the APCu stamp describe THIS release's code. Sharing them across
-        // releases let a staging render reach production (ADR-035).
+        // describe THIS release's code. Sharing them across releases let a staging
+        // render reach production (ADR-035). The APCu stamp is the exception: it
+        // follows the shared data and goes to `var/lib` (CacheManager, ADR-035
+        // amendment 2026-12-12).
         DI::getCacheManager()->setCacheDir(ABS_VAR_PATH . '/cache');
 
         if (DEBUG) {

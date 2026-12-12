@@ -27,7 +27,11 @@ use Z77\Shared\Jobs\JobResult;
  * anything is swapped in, the downloaded file is OPENED and asked for its
  * metadata. That catches a truncated transfer, a gzip that is really an HTML
  * error page, and an edition that does not parse, all with one test, and it
- * tests exactly the property that matters: can we read it afterwards.
+ * tests exactly the property that matters: can we read it afterwards. Then
+ * two well-known public addresses ({@see PROBE_IPS}) are looked up in it and
+ * must answer a country (GEOIP-DECODE-BOUND-001): a file whose metadata parses
+ * but whose tree or data section is broken — or hostile, beyond the reader's
+ * decoding bounds — is refused before it replaces anything.
  *
  * Configuration lives in `config/client/geoip.inc.php` (machine-local, never in git
  * and never deployed). Two ways to supply the key, and a key in the config
@@ -50,6 +54,9 @@ final class GeoIpUpdateJob implements Job
 
     /** Seconds the whole transfer may take before curl gives up. */
     private const TIMEOUT = 120;
+
+    /** Long-lived public resolvers that every country edition places in a country — the activation probe. */
+    private const PROBE_IPS = ['8.8.8.8', '1.1.1.1'];
 
     public function run(JobContext $context): JobResult
     {
@@ -150,13 +157,26 @@ final class GeoIpUpdateJob implements Job
             return JobResult::failed('Zwischendatei nicht schreibbar');
         }
 
+        $reader = null;
         try {
-            $built = (new MmdbReader($candidate))->metadata()['build_epoch'] ?? null;
+            $reader = new MmdbReader($candidate);
+            $built  = $reader->metadata()['build_epoch'] ?? null;
+            foreach (self::PROBE_IPS as $probe) {
+                $record = $reader->get($probe);
+                $iso    = $record['country']['iso_code'] ?? $record['registered_country']['iso_code'] ?? null;
+                if (!is_string($iso) || preg_match('/^[A-Z]{2}$/', $iso) !== 1) {
+                    throw new \RuntimeException("Probe {$probe} ergibt kein Land");
+                }
+            }
         } catch (\Throwable $e) {
+            $reader = null; // release the handle before the unlink (Windows)
             @unlink($candidate);
 
             return JobResult::failed('geholte Datei ist keine lesbare MMDB: ' . $e->getMessage());
         }
+        // ⚠️ The reader holds an OPEN HANDLE on the candidate — Windows refuses the rename below
+        // while it is open (see the CountryLookup::forget() note).
+        $reader = null;
 
         $target = $dir . '/' . $edition . '.mmdb';
 

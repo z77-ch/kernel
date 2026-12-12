@@ -22,5 +22,6 @@
     "js.upload.flashOne": "Datei hochgeladen",
     "js.upload.flashMany": "{$count} Dateien hochgeladen",
     "js.upload.count": "{$done} von {$total}",
-    "js.upload.keepOpen": " · nicht schliessen"
+    "js.upload.keepOpen": " · nicht schliessen",
+    "shared.translation.htmlKeyRefused": "Der Schlüssel «{$key}» endet auf «Html»: sein Text wird als Markup ausgegeben und gehört in den Code (Paket oder override), nicht in das Übersetzungs-Werkzeug."
 }

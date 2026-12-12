@@ -2,6 +2,8 @@
 
 namespace Z77\Shared\Forms;
 
+use Z77\Shared\Throttle\FileThrottle;
+
 /**
  * One line per submit of a geo-guarded public form — the answer to «where do
  * these come from?», written where an operator can read it.
@@ -33,6 +35,14 @@ namespace Z77\Shared\Forms;
  * their counting window), so it needs its own sentence in the privacy policy
  * and its own retention — see {@see self::sweep()}. Do not widen the record
  * without widening that text.
+ *
+ * BOUNDED (FORM-LOG-BOUND-001): the log records REJECTED attempts too (csrf, bot, invalid,
+ * limited) — the mail limits do not throttle it. So one address writes at most
+ * {@see self::PER_IP_PER_HOUR} lines per fixed hour; every further attempt of that hour only
+ * increments a counter ({@see \Z77\Shared\Throttle\FileThrottle}, key `formlog:<ip>:dropped`
+ * under {@see self::THROTTLE_DIR} — disposable, hourly, like every throttle). The identity is
+ * cut to {@see self::IDENTITY_LENGTH}, and {@see self::recent()} reads only the tail of the
+ * monthly files ({@see self::TAIL_BYTES}).
  */
 final class FormLog
 {
@@ -41,6 +51,18 @@ final class FormLog
 
     /** Files older than this are removed by {@see self::sweep()}. */
     public const RETENTION_DAYS = 90;
+
+    /** Lines one address (IPv6: its /64) may write per fixed hour; beyond that only a counter (FORM-LOG-BOUND-001). */
+    public const PER_IP_PER_HOUR = 10;
+
+    /** Counter directory of the per-address quota — disposable like every throttle (`var/lib`, ADR-035). */
+    public const THROTTLE_DIR = 'var/lib/throttle/formlog';
+
+    /** The identity value is cut to an e-mail address's maximum length (RFC 5321). */
+    public const IDENTITY_LENGTH = 254;
+
+    /** {@see self::recent()} reads at most this many bytes from the end of the monthly files. */
+    public const TAIL_BYTES = 524288;
 
     /** Set by the flow during a submit, consumed by the next write(). */
     private static ?string $note = null;
@@ -88,17 +110,22 @@ final class FormLog
         array $extra = [],
     ): void {
         try {
+            $note       = self::$note;
+            self::$note = null;
+            if (!self::withinQuota($ip)) {
+                return;
+            }
+
             $row = [
                 'at'       => date('c'),
                 'form'     => $form,
                 'outcome'  => $outcome,
                 'ip'       => $ip,
                 'country'  => $country,
-                'detail'   => self::$note,
-                'identity' => $identity !== null && $identity !== '' ? $identity : null,
+                'detail'   => $note,
+                'identity' => $identity !== null && $identity !== '' ? mb_substr($identity, 0, self::IDENTITY_LENGTH) : null,
                 'ua'       => self::userAgent(),
             ];
-            self::$note = null;
 
             foreach ($extra as $key => $value) {
                 if (is_string($key) && $key !== '' && !isset($row[$key])) {
@@ -155,7 +182,13 @@ final class FormLog
         return $removed;
     }
 
-    /** @return list<array<string, mixed>> newest first — the backend view reads this */
+    /**
+     * The newest lines — the backend view reads this. Only the TAIL of the monthly files is read
+     * ({@see self::TAIL_BYTES} in all, newest month first): a month of hostile traffic must not
+     * load into memory to show a page of rows (FORM-LOG-BOUND-001).
+     *
+     * @return list<array<string, mixed>> newest first
+     */
     public static function recent(int $limit = 200): array
     {
         $dir = self::dir();
@@ -166,10 +199,10 @@ final class FormLog
         $files = glob($dir . '/form-*.jsonl') ?: [];
         rsort($files); // newest month first by name, which sorts chronologically
 
-        $rows = [];
+        $rows   = [];
+        $budget = self::TAIL_BYTES;
         foreach ($files as $file) {
-            $lines = @file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
-            foreach (array_reverse($lines) as $line) {
+            foreach (array_reverse(self::tail($file, $budget)) as $line) {
                 $row = json_decode($line, true);
                 if (is_array($row)) {
                     $rows[] = $row;
@@ -178,9 +211,74 @@ final class FormLog
                     return $rows;
                 }
             }
+            if ($budget <= 0) {
+                break;
+            }
         }
 
         return $rows;
+    }
+
+    /**
+     * The complete lines within the last `$budget` bytes of a file, oldest first; the budget is
+     * reduced by what was read. A line cut at the start of the window is dropped.
+     *
+     * @return list<string>
+     */
+    private static function tail(string $file, int &$budget): array
+    {
+        $size = @filesize($file);
+        if ($size === false || $size === 0 || $budget <= 0) {
+            return [];
+        }
+        $length  = min($size, $budget);
+        $budget -= $length;
+
+        $fh = @fopen($file, 'rb');
+        if ($fh === false) {
+            return [];
+        }
+        try {
+            fseek($fh, $size - $length);
+            $chunk = (string) stream_get_contents($fh, $length);
+        } finally {
+            fclose($fh);
+        }
+
+        $lines = explode("\n", $chunk);
+        if ($length < $size) {
+            array_shift($lines); // the first line starts before the window
+        }
+
+        return array_values(array_filter($lines, static fn(string $line): bool => trim($line) !== ''));
+    }
+
+    /**
+     * The per-address quota (FORM-LOG-BOUND-001): true while this address has written fewer than
+     * {@see self::PER_IP_PER_HOUR} lines in the current fixed hour; otherwise the attempt is only
+     * counted (`formlog:<ip>:dropped`, same window) and false. IPv6 counts per /64
+     * ({@see FileThrottle::normalizeIp()}). No address (CLI) → no quota. A counter store that
+     * cannot be written → the line is written: the log is evidence, and the form's own address
+     * limit already reports the broken store loudly (FORM-IP-001).
+     */
+    private static function withinQuota(?string $ip): bool
+    {
+        $address = FileThrottle::normalizeIp((string) $ip);
+        if ($address === null || !defined('ABS_BASE_PATH')) {
+            return true;
+        }
+
+        try {
+            $throttle = new FileThrottle(rtrim(str_replace('\\', '/', ABS_BASE_PATH), '/') . '/' . self::THROTTLE_DIR);
+            if ($throttle->allow('formlog:' . $address, self::PER_IP_PER_HOUR, 3600)) {
+                return true;
+            }
+            $throttle->allow('formlog:' . $address . ':dropped', PHP_INT_MAX, 3600);
+        } catch (\RuntimeException) {
+            return true;
+        }
+
+        return false;
     }
 
     /** Trimmed to a sane length — a user agent is a free-text field from outside. */
