@@ -49,15 +49,8 @@ final class BackupService
      * `logs/` is deliberately NOT under `var/` and NOT excluded: it carries the
      * form log (FormLog — submitted enquiries), which is a record and belongs in
      * the archive.
-     *
-     * `.git`, `.vscode`, `.claude` (BACKUP-SCOPE-001, 2026-12-12): development
-     * metadata — repository history, editor workspace (`sftp.json` with host and
-     * user), assistant settings. Nothing an installation needs to come back, and
-     * some of it is credentials. A default, so an operator may take one back into
-     * the archive; seed-once, so an existing installation adds them to its own
-     * `fullExcludes` by hand (the BACKUP-LIB-001 shape).
      */
-    private const DEFAULT_EXCLUDES  = ['vendor', 'node_modules', 'backup', 'var', '.git', '.vscode', '.claude'];
+    private const DEFAULT_EXCLUDES  = ['vendor', 'node_modules', 'backup', 'var'];
 
     /**
      * Never part of a data backup, relative to `data/`: the job runtime state
@@ -99,8 +92,15 @@ final class BackupService
      * 2026-09-23 lie directly in `logs/` and ride along until the rollup has
      * swept them — at most RAW_RETENTION_DAYS after the deploy; stats.md
      * STATS-008.)
+     *
+     * `.git`, `.vscode`, `.claude` (BACKUP-SCOPE-001, owner decision 2026-12-12):
+     * development metadata — repository history, the editor workspace (`sftp.json`
+     * with host and user), assistant settings. Nothing an installation needs to come
+     * back, partly credentials, and an archive leaves the host. Fixed, not a default:
+     * no `fullExcludes` brings them back, and every existing installation is covered
+     * without a hand edit.
      */
-    private const FIXED_EXCLUDES = ['logs/stats'];
+    private const FIXED_EXCLUDES = ['logs/stats', '.git', '.vscode', '.claude'];
 
     private string $baseDir;
     private array  $config;
