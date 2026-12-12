@@ -2,6 +2,8 @@
 
 namespace Z77\Core\Http\Response;
 
+use Z77\Core\DI;
+
 /**
  * FileResponse
  *
@@ -11,7 +13,11 @@ namespace Z77\Core\Http\Response;
  * - **Disposition** — `attachment` (download) or `inline` (show in the browser).
  * - **Range requests** — PHP streams the bytes itself and answers `Range:` with `206
  *   Partial Content` (+ `Accept-Ranges`/`Content-Range`), so videos seek/resume and large
- *   files resume. Honours `If-None-Match` ({@see Etag}) → `304` when an ETag is set.
+ *   files resume. Honours `If-None-Match` ({@see Etag}) → `304` when an ETag is set, and
+ *   `If-Range` ({@see ByteRange::underIfRange()}): a tag other than this strong ETag answers
+ *   the whole (200), never a slice of another version. A HEAD ignores `Range`, sends the
+ *   headers of the whole and never streams the file (FILE-RESPONSE-HEAD-001). The request's
+ *   values come through `Request` (Rule 4).
  *   One ranged answer carries at most {@see RANGE_MAX_BYTES} (DMS-CHUNK-DL-001): the host
  *   caps a response body (cyon: 500 MB); `Content-Range` names exactly the slice sent and
  *   the true total.
@@ -52,7 +58,8 @@ class FileResponse implements ResponseInterface
             throw new \RuntimeException("FileResponse: file not found at '{$this->path}'");
         }
 
-        $mime = $this->mimeType ?? mime_content_type($this->path) ?: 'application/octet-stream';
+        $mime    = $this->mimeType ?? mime_content_type($this->path) ?: 'application/octet-stream';
+        $request = DI::getRequest();
 
         DeliveryPolicy::apply($mime, $this->disposition === self::INLINE, $this->filename);
         header('Cache-Control: ' . ($this->cacheControl ?? 'private, no-cache'));
@@ -64,28 +71,30 @@ class FileResponse implements ResponseInterface
             // was the only door that compared the raw value against one
             // quoted string, so a client echoing `W/"…"` or sending a list
             // re-downloaded the whole file every time.
-            if (Etag::matches($_SERVER['HTTP_IF_NONE_MATCH'] ?? null, $this->etag)) {
+            if (Etag::matches($request->getIfNoneMatch(), $this->etag)) {
                 http_response_code(304);
                 return;
             }
         }
 
-        $this->streamPhp();
+        // RFC 9110: `Range` is defined for GET only; a HEAD answers the headers of the whole.
+        $head = $request->isHead();
+        $this->streamPhp($head ? '' : ByteRange::underIfRange($request->getRange(), $request->getIfRange(), $this->etag), $head);
     }
 
     /**
      * Range-aware PHP streaming. Full body (200) without a Range header, otherwise the
      * requested byte range, capped at {@see RANGE_MAX_BYTES} (206); an unsatisfiable range
-     * yields 416.
+     * yields 416. A HEAD sends the headers only — the file is never opened for its bytes.
      */
-    private function streamPhp(): void
+    private function streamPhp(string $rangeHeader, bool $head): void
     {
         $size = filesize($this->path);
         header('Accept-Ranges: bytes');
 
         $start = 0;
         $end   = $size - 1;
-        $range = self::byteRange($_SERVER['HTTP_RANGE'] ?? '', $size);
+        $range = self::byteRange($rangeHeader, $size);
 
         if ($range === false) {
             $this->unsatisfiable($size);
@@ -99,7 +108,9 @@ class FileResponse implements ResponseInterface
         }
 
         header('Content-Length: ' . ($end - $start + 1));
-        $this->emit($start, $end);
+        if (!$head) {
+            $this->emit($start, $end);
+        }
     }
 
     /**

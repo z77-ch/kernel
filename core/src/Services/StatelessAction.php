@@ -35,7 +35,13 @@ final class StatelessAction
         $class  = $handler->getCurrentControllerClassName();
         $method = $handler->getCurrentActionMethod();
 
-        $onClass  = (new \ReflectionClass($class))->getAttributes(Stateless::class) !== [];
+        // A class-level mark covers subclasses too (PHP does not inherit attributes), as
+        // #[UrlLanguage] does — an unmarked subclass of a stateless controller stays
+        // stateless (CSRF-REDECLARE-001).
+        $onClass = false;
+        for ($c = new \ReflectionClass($class); $c !== false && !$onClass; $c = $c->getParentClass()) {
+            $onClass = $c->getAttributes(Stateless::class) !== [];
+        }
         $ref      = method_exists($class, $method) ? new \ReflectionMethod($class, $method) : null;
         $onMethod = $ref !== null && $ref->getAttributes(Stateless::class) !== [];
 

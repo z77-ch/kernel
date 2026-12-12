@@ -61,7 +61,7 @@ class SessionManager
             // Explicit cookie hardening — never rely on the host's php.ini
             // (PHP's default for samesite is EMPTY): HttpOnly (no JS access),
             // SameSite=Lax (CSRF defense-in-depth on top of CsrfService),
-            // Secure on HTTPS (same detection as Request::parseUrl), and
+            // Secure on HTTPS (same detection as Request::isHttps()), and
             // strict mode so uninitialized session ids are rejected
             // (session fixation).
             ini_set('session.use_strict_mode', '1');
@@ -74,6 +74,13 @@ class SessionManager
                 'httponly' => true,
                 'samesite' => 'Lax',
             ]);
+            // Pinned, never the host's php.ini: `nocache` puts `Cache-Control: no-store,
+            // no-cache, must-revalidate` on every stateful answer. JSON and Fetch responses
+            // set no cache policy of their own and rely on it — a `public` or `private`
+            // limiter would make a signed-in JSON (the assistant's carries the CSRF token)
+            // storable (SESSION-CACHE-LIMITER-001, EXT-KERNEL-04). HtmlResponse and
+            // FileResponse override Cache-Control themselves.
+            session_cache_limiter('nocache');
             session_start();
         }
 

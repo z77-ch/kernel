@@ -27,6 +27,8 @@ class Request {
     private string $method;
     private string $rawRequestUri;
     private array $pathSegments;
+    /** A path segment decoded to `/`, `\` or a control character (ROUTE-DECODE-001): runParsing() answers 404. */
+    private bool $pathRejected = false;
     /** Content slugs captured after a NavigationAlias match (ADR-015); empty otherwise. */
     private array $slugs = [];
     private RequestMode $mode;
@@ -61,6 +63,12 @@ class Request {
 
     public function runParsing(): void
     {
+        // Thrown here, not in the constructor: Bootstrap catches routing exceptions around
+        // runParsing() and answers them as a 404 (ROUTE-DECODE-001).
+        if ($this->pathRejected) {
+            throw new NotFoundException('Malformed path segment');
+        }
+
         $this->extractLanguage();
 
         // Reserved routes (ADR-017 R3): highest precedence. Structural and
@@ -340,9 +348,12 @@ class Request {
     }
 
     /**
-     * The raw request URI as received (language prefix and query string
-     * included, percent-decoded). Source for same-page return redirects
-     * (e.g. the admin-overlay toggle form).
+     * The request URI exactly as the browser sent it: language prefix and query
+     * string included, still PERCENT-ENCODED (ROUTE-DECODE-001, owner 2026-12-12).
+     * Ready to go back into a link, a `Location` or a log line as it is — a caller
+     * MUST NOT decode it and put it back together (`?token=a%26b` stays `a%26b`).
+     * Source for same-page return redirects (the admin-overlay toggle form, the
+     * member tenant switch), the member language links' query and the API log.
      */
     public function getRawRequestUri(): string
     {
@@ -520,17 +531,31 @@ class Request {
         return $this->languageFromUrl;
     }
 
+    /**
+     * The path segments of the origin-form request target (ROUTE-DECODE-001): the path
+     * is cut from the target AS SENT — before any decoding and without the Host header —
+     * then split on `/`, and only then is each segment decoded. So an encoded `%3F`,
+     * `%23` or `%2F` stays inside its segment instead of ending the path or adding a
+     * level. A segment that decodes to `/`, `\` or a control character is ambiguous
+     * between the front server and the router: the request is refused with a 404.
+     */
     private function setPathSegments(): void
     {
-        $parts = $this->parseUrl();
-        $pathString = $parts['path'] ?? '';
-        $pathString = $this->removeBasePath($pathString, REL_INDEX_PATH);
+        $path = substr($this->rawRequestUri, 0, strcspn($this->rawRequestUri, '?#'));
         // Drop EMPTY segments only. A bare array_filter() also drops "0" — and "0" is a
         // legitimate content slug behind a slug-accepting alias (`/referenzen/0`).
-        $this->pathSegments = array_values(array_filter(
-            explode('/', $pathString),
-            static fn(string $segment): bool => $segment !== ''
-        ));
+        $segments = [];
+        foreach (explode('/', $path) as $raw) {
+            if ($raw === '') {
+                continue;
+            }
+            $segment = rawurldecode($raw);   // not urldecode(): `+` stays a plus in a path
+            if (preg_match('~[/\\\\\x00-\x1F\x7F]~', $segment) === 1) {
+                $this->pathRejected = true;
+            }
+            $segments[] = $segment;
+        }
+        $this->pathSegments = $this->removeBasePath($segments, REL_INDEX_PATH);
     }
 
     public function getMode(): RequestMode
@@ -586,27 +611,12 @@ class Request {
         );
     }
 
-    /**
-     * Scheme + host as this request actually arrived. Routing uses it deliberately:
-     * whichever host answered is the one whose paths must resolve. Only URLs handed
-     * OUT go through getBaseUrl().
-     */
-    private function requestOrigin(): string
-    {
-        $scheme = $this->isHttps() ? "https" : "http";
-
-        return $scheme . "://" . ($_SERVER['HTTP_HOST'] ?? 'localhost');
-    }
-
-    private function parseUrl(): array
-    {
-        return parse_url($this->requestOrigin() . $this->rawRequestUri);
-    }
-
     private function setRawRequestUri(): void
     {
-        // rawurldecode() is correct for URI paths — unlike urldecode(), it does not convert + to space.
-        $this->rawRequestUri = rawurldecode($_SERVER['REQUEST_URI'] ?? '/');
+        // Kept as sent, still encoded (ROUTE-DECODE-001): decoding the whole target before
+        // its path is split turned an encoded `?`, `#` or `/` into structure. Routing no
+        // longer reads Host either — an unparsable one made parse_url() fail (TypeError).
+        $this->rawRequestUri = (string) ($_SERVER['REQUEST_URI'] ?? '/');
     }
 
     public function getAction(): string
@@ -777,6 +787,13 @@ class Request {
     public function getRange(): string
     {
         return (string) ($_SERVER['HTTP_RANGE'] ?? '');
+    }
+
+    /** The `If-Range` header as sent, null without one ({@see \Z77\Core\Http\Response\ByteRange::underIfRange()} reads it). */
+    public function getIfRange(): ?string
+    {
+        $value = $_SERVER['HTTP_IF_RANGE'] ?? null;
+        return ($value === null || $value === '') ? null : $value;
     }
 
     /**
@@ -963,6 +980,35 @@ class Request {
         return $value === '' ? null : $value;
     }
 
+    /**
+     * The `X-Z77-App-User` header, or null: the app user a queued capture was made by
+     * (API-QUEUE-OWNER-001). A precondition, never a credential — the gateway only compares it
+     * with the principal behind the device cookie.
+     */
+    public function getExpectedAppUser(): ?string
+    {
+        $value = trim((string) ($_SERVER['HTTP_X_Z77_APP_USER'] ?? ''));
+        return $value === '' ? null : $value;
+    }
+
+    /**
+     * How often the raw `Cookie` header names $name. PHP keeps the first of two equal names in
+     * `$_COOKIE` and drops the others silently — a cookie planted from a sibling host under the
+     * parent domain arrives beside the real one under the same name (API-COOKIE-DUP-001). Names
+     * are compared as PHP stores them: URL-decoded, `.` and space read as `_`.
+     */
+    public function countCookie(string $name): int
+    {
+        $count = 0;
+        foreach (explode(';', (string) ($_SERVER['HTTP_COOKIE'] ?? '')) as $pair) {
+            $raw = ltrim(explode('=', $pair, 2)[0]);
+            if (strtr(urldecode($raw), ' .', '__') === $name) {
+                $count++;
+            }
+        }
+        return $count;
+    }
+
     /** True when the request arrived over HTTPS (same detection as the session cookie). */
     public function isHttps(): bool
     {
@@ -988,16 +1034,21 @@ class Request {
         return $files;
     }
 
-    private function removeBasePath(string $fullPath, string $basePath): string
+    /**
+     * Removes the installation's base path (`/shop` under a subdirectory) — as whole
+     * segments only: `/shopping` under `/shop` stays `shopping` (ROUTE-DECODE-001).
+     *
+     * @param list<string> $segments decoded path segments
+     * @return list<string>
+     */
+    private function removeBasePath(array $segments, string $basePath): array
     {
-        $fullPath = ltrim($fullPath, '/');
-        $basePath = trim($basePath, '/');
+        $base = array_values(array_filter(explode('/', $basePath), static fn(string $s): bool => $s !== ''));
 
-        if (str_starts_with($fullPath, $basePath)) {
-            $rest = substr($fullPath, strlen($basePath));
-            return ltrim($rest, '/');
+        if ($base !== [] && array_slice($segments, 0, count($base)) === $base) {
+            return array_slice($segments, count($base));
         }
 
-        return $fullPath;
+        return $segments;
     }
 }

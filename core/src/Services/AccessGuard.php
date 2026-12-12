@@ -49,7 +49,10 @@ class AccessGuard implements RequestGuardInterface
     {
         $request = DI::getRequest();
 
-        if ($request->getMode() === RequestMode::Fetch && $request->isPost()) {
+        // Every Fetch write carries the token, whatever its method: PUT, PATCH and DELETE too,
+        // not only POST — a new non-POST Fetch action must not be tokenless by default
+        // (CSRF-METHOD-001, external review 2026-12-12).
+        if ($request->getMode() === RequestMode::Fetch && !$request->isReadMethod()) {
             $token = $request->getCsrfToken();
             if ($token === null || !$this->csrfService->validate($token)) {
                 $this->messageService->pushFlash('error', 'CSRF token invalid');
@@ -59,7 +62,7 @@ class AccessGuard implements RequestGuardInterface
             }
         }
 
-        // Declarative #[Csrf] (page-mode form posts — fetch POSTs are covered
+        // Declarative #[Csrf] (page-mode form posts — fetch writes are covered
         // globally above). Token: X-CSRF-Token header OR `csrf_token` body field.
         $csrfDenied = $this->enforceCsrfAttribute($request);
         if ($csrfDenied !== null) {

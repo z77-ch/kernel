@@ -39,6 +39,8 @@ final class ApiLog
                 date('c'),
                 $principal ?? '-',
                 strtoupper($request->getMethod()),
+                // Encoded as sent (ROUTE-DECODE-001): an encoded space or newline cannot
+                // split the line or forge a second one.
                 $request->getRawRequestUri(),
                 $status,
                 $durationMs === null ? '' : sprintf(' %.1fms', $durationMs)

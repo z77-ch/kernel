@@ -10,8 +10,10 @@ namespace Z77\Core\Http\Response;
  * as for every class that sends file bytes (DMS-ACTIVE-001).
  *
  * A HEAD ignores `Range` (RFC 9110: it is defined for GET) and answers the headers of the
- * whole. The request's values are constructor arguments: whoever builds this response reads
- * them through `Request` (Rule 4), usually because it has to gate on the same slice first.
+ * whole. `If-Range` naming another tag than this strong ETag answers the whole too
+ * ({@see ByteRange::underIfRange()}, FILE-RESPONSE-HEAD-001). The request's values are
+ * constructor arguments: whoever builds this response reads them through `Request` (Rule 4),
+ * usually because it has to gate on the same slice first — through the same two readings.
  *
  * **A source that fails while streaming** ends the body short, nothing more. `Content-Length`
  * is out by then; an error page appended here could fill up the promised length with HTML,
@@ -33,6 +35,7 @@ class ByteSourceResponse implements ResponseInterface
         private ?string $ifNoneMatch = null,
         private bool $head = false,
         private string $cacheControl = 'private, no-cache',
+        private ?string $ifRange = null,
     ) {}
 
     public function send(): void
@@ -50,7 +53,7 @@ class ByteSourceResponse implements ResponseInterface
         $size = $this->source->size();
         header('Accept-Ranges: bytes');
 
-        $range = $this->head ? null : ByteRange::parse($this->rangeHeader, $size);
+        $range = $this->head ? null : ByteRange::parse(ByteRange::underIfRange($this->rangeHeader, $this->ifRange, $this->etag), $size);
         if ($range === false) {
             http_response_code(416);
             header("Content-Range: bytes */{$size}");

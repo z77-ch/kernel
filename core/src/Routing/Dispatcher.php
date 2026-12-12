@@ -19,10 +19,13 @@ use Z77\Core\Config\AuthRole,
     Z77\Core\Services\CrossOriginPostGuard,
     Z77\Core\Services\NavigationService,
     Z77\Core\Services\RequestGuardInterface,
+    Z77\Shared\Attributes\Csrf,
     Z77\Shared\Attributes\Fetch,
     Z77\Shared\Attributes\HttpMethod,
     Z77\Shared\Attributes\Page,
+    Z77\Shared\Attributes\Stateless,
     Z77\Shared\Attributes\UrlLanguage,
+    Z77\Shared\Libraries\Convention\Naming,
     Z77\Shared\Stats\StatsRecorder
 ;
 
@@ -48,11 +51,15 @@ class Dispatcher
 
     public function execute(): void
     {
-        $controller = DI::getControllerHandler()->getCurrentControllerInstance();
-        $request    = DI::getRequest();
+        // Constraints and the guard decide on the class name alone: the controller is
+        // constructed only once nothing refused the request, right before run() — a
+        // project constructor never runs for a method, CSRF or role refusal
+        // (DISPATCH-ORDER-001, EXT-KERNEL-03).
+        $controllerClass = DI::getControllerHandler()->getCurrentControllerClassName();
+        $request         = DI::getRequest();
 
         try {
-            $this->enforceActionConstraints($controller, $request);
+            $this->enforceActionConstraints($controllerClass, $request);
 
             $denied = $this->guard->enforce();
 
@@ -68,7 +75,7 @@ class Dispatcher
                     $this->resolveNavigation(refMemory: false);
                 }
 
-                $response = $controller->run();
+                $response = $this->runAction();
 
                 // A stateless HTML answer is never stored: no-store unless the action
                 // fixed its own freshness (an ETag fragment), as on the NewPage path.
@@ -109,7 +116,7 @@ class Dispatcher
                 // the URL's (ADR-056) — after the session line above, so the URL prefix
                 // still records what it records, and before the page-cache decision,
                 // which keys on the rendered language.
-                $prefixRedirect = $this->adoptAccountLanguage($request, $controller);
+                $prefixRedirect = $this->adoptAccountLanguage($request, $controllerClass);
 
                 if ($rootRedirect !== null) {
                     $response = new RedirectResponse($rootRedirect, 302);
@@ -117,7 +124,7 @@ class Dispatcher
                     $response = new RedirectResponse($prefixRedirect, 302);
                 } else {
                     $decision = $this->policy->decide($request);
-                    $response = $this->resolveResponse($decision, $controller);
+                    $response = $this->resolveResponse($decision);
 
                     // HEAD: same headers as GET, but body is suppressed in send().
                     if ($request->isHead() && $response instanceof HtmlResponse) {
@@ -164,7 +171,7 @@ class Dispatcher
      *
      * @return ?string the prefix-less target to redirect to, else null
      */
-    private function adoptAccountLanguage(Request $request, object $controller): ?string
+    private function adoptAccountLanguage(Request $request, string $controllerClass): ?string
     {
         // A backend login carries no language of its own (the backend is German, the
         // admin passing through a member page keeps the URL's).
@@ -176,7 +183,7 @@ class Dispatcher
         if ($config === null || $config->get('languageFromAccount', false) !== true) {
             return null;
         }
-        if ($this->rendersInUrlLanguage($controller)) {
+        if ($this->rendersInUrlLanguage($controllerClass)) {
             return null;
         }
 
@@ -189,13 +196,13 @@ class Dispatcher
     }
 
     /** `#[UrlLanguage]` on the current action, on the controller, or on one of its parents. */
-    private function rendersInUrlLanguage(object $controller): bool
+    private function rendersInUrlLanguage(string $controllerClass): bool
     {
-        $method = new \ReflectionMethod($controller, DI::getControllerHandler()->getCurrentActionMethod());
+        $method = new \ReflectionMethod($controllerClass, DI::getControllerHandler()->getCurrentActionMethod());
         if ($method->getAttributes(UrlLanguage::class) !== []) {
             return true;
         }
-        for ($class = new \ReflectionClass($controller); $class !== false; $class = $class->getParentClass()) {
+        for ($class = new \ReflectionClass($controllerClass); $class !== false; $class = $class->getParentClass()) {
             if ($class->getAttributes(UrlLanguage::class) !== []) {
                 return true;
             }
@@ -233,10 +240,15 @@ class Dispatcher
      * Missing attribute = no constraint = action handles dispatch itself.
      * Violation throws NotFoundException — caught by execute() and rendered
      * by ExceptionHandler (HTML for Page, JSON for Fetch).
+     *
+     * Reads the class name, not an instance: nothing of the controller has run yet
+     * (DISPATCH-ORDER-001).
      */
-    private function enforceActionConstraints(object $controller, Request $request): void
+    private function enforceActionConstraints(string $controllerClass, Request $request): void
     {
-        $ref = new \ReflectionMethod($controller, DI::getControllerHandler()->getCurrentActionMethod());
+        $ref = new \ReflectionMethod($controllerClass, DI::getControllerHandler()->getCurrentActionMethod());
+
+        $this->assertGuardAttributesKept($ref);
 
         if ($ref->getAttributes(Fetch::class) !== [] && $request->getMode() !== RequestMode::Fetch) {
             throw new NotFoundException('Action requires Fetch mode');
@@ -255,6 +267,53 @@ class Dispatcher
     }
 
     /**
+     * PHP does not inherit attributes: a method redeclared in a subclass or over a trait
+     * method carries only its own. A redeclaration that drops a guard attribute of the
+     * parent or trait declaration would silently open the action (a POST-only, token-checked
+     * write answering a GET without token). So it fails fast instead — the redeclaration
+     * must repeat the guard attributes (ADR-006 amendment 2026-12-12, CSRF-REDECLARE-001).
+     * An unchanged inherited or trait method keeps its attributes and passes.
+     *
+     * @throws \LogicException naming the method and the missing attribute
+     */
+    private function assertGuardAttributesKept(\ReflectionMethod $effective): void
+    {
+        $guards = [Csrf::class, HttpMethod::class, Fetch::class, Page::class, Stateless::class];
+        $name   = $effective->getName();
+
+        for ($class = $effective->getDeclaringClass(); $class !== false; $class = $class->getParentClass()) {
+            $sources = $class->getTraits();
+            if ($class->getParentClass() !== false) {
+                $sources[] = $class->getParentClass();
+            }
+            foreach ($sources as $source) {
+                if (!$source->hasMethod($name) || $source->getMethod($name)->isPrivate()) {
+                    continue;
+                }
+                $earlier = $source->getMethod($name);
+                foreach ($guards as $guard) {
+                    if ($earlier->getAttributes($guard) !== [] && $effective->getAttributes($guard) === []) {
+                        throw new \LogicException(sprintf(
+                            '%s::%s() redeclares %s::%s() without its #[%s] — repeat the guard attributes (ADR-006).',
+                            $effective->getDeclaringClass()->getName(), $name, $source->getName(), $name,
+                            Naming::toClassBaseName($guard)
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Constructs the controller and runs the action — the only place an instance is made,
+     * after constraints and guard passed (DISPATCH-ORDER-001).
+     */
+    private function runAction(): ResponseInterface
+    {
+        return DI::getControllerHandler()->getCurrentControllerInstance()->run();
+    }
+
+    /**
      * Builds the response for the chosen cache mode. Each branch returns a
      * fully prepared response (cache mode + ETag where applicable) so the
      * caller only has to invoke send().
@@ -263,7 +322,7 @@ class Dispatcher
      *   PageFromCache       → load body from disk; on miss, render and store
      *   NewPage             → render fresh, no cache touched
      */
-    private function resolveResponse(PageCacheDecision $decision, object $controller): ResponseInterface
+    private function resolveResponse(PageCacheDecision $decision): ResponseInterface
     {
         if ($decision->mode === PageCachePolicyMode::PageFromClientCache) {
             return HtmlResponse::notModified($decision->etag);
@@ -279,7 +338,7 @@ class Dispatcher
             // Without the session ref memory: this render enters the SHARED
             // cache, one visitor's menu path must not become everyone's.
             $this->resolveNavigation(refMemory: false);
-            $response = $controller->run();
+            $response = $this->runAction();
             $this->tryStore($decision, $response);
             return $response;
         }
@@ -290,7 +349,7 @@ class Dispatcher
         // liefert Fragmente mit ETag). Ohne diese Ausnahme wurde jede solche
         // Angabe hier stillschweigend auf `no-store` zurueckgedreht.
         $this->resolveNavigation();
-        $response = $controller->run();
+        $response = $this->runAction();
         if ($response instanceof HtmlResponse && !$response->hasFixedCacheMode()) {
             $response
                 ->setCacheMode(CacheMode::NoStore)

@@ -24,6 +24,8 @@ use Z77\Core\Controller\ControllerHandler,
  * must also carry exactly #[HttpMethod('POST')] (so OPTIONS stays a 404 and no preflight is ever
  * answered), neither #[Csrf] nor #[Page] nor #[Stateless] (all contradict the door), and require
  * the role `guest`: the door has no AccessGuard, so a protected action would run without a login.
+ * A door on a request that is already stateless (a reserved stateless route such as /api) throws
+ * too — that route's own guard decides there.
  */
 final class CrossOriginPostDoor
 {
@@ -51,6 +53,11 @@ final class CrossOriginPostDoor
 
         if (!$hasDoor && $policy === null) {
             return null;
+        }
+        if ($request->isStateless()) {
+            // A reserved stateless route (/api) has its own guard; a public door must never take the
+            // place of the credentials that route requires (CROSS-ORIGIN-STATELESS-001).
+            throw new \LogicException("'{$route}' is a stateless reserved route — a #[CrossOriginPost] door cannot sit on it.");
         }
         if (!$hasDoor) {
             throw new \LogicException(

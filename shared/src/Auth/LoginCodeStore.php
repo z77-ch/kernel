@@ -156,7 +156,11 @@ final class LoginCodeStore
 
             if ($right || $record['tries'] >= self::MAX_TRIES) {
                 $subject = $right && is_string($record['subject'] ?? null) && $record['subject'] !== '' ? $record['subject'] : null;
-                self::rewrite($handle, ['spent' => true]);
+                if (!self::rewrite($handle, ['spent' => true])) {
+                    // Success only once the record cannot be read as live any more (API-CODE-SPENT-001).
+                    error_log('LoginCodeStore: a record could not be marked spent in ' . $this->dir . ' — refused');
+                    return null;
+                }
                 return $subject;
             }
 
@@ -197,8 +201,12 @@ final class LoginCodeStore
                 $record = json_decode((string) stream_get_contents($handle), true);
                 $mine   = is_array($record) && ($record['subject'] ?? null) === $subject;
                 if ($mine) {
-                    self::rewrite($handle, ['spent' => true]);
-                    $spent++;
+                    // Counted only when the marker is down; the unlink below is still tried (API-CODE-SPENT-001).
+                    if (self::rewrite($handle, ['spent' => true])) {
+                        $spent++;
+                    } else {
+                        error_log('LoginCodeStore: a record could not be marked spent in ' . $this->dir);
+                    }
                 }
                 flock($handle, LOCK_UN);
             }

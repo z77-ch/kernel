@@ -27,7 +27,8 @@ use Z77\Core\DI,
  *
  * The device channel is browser-borne, so it is also a CSRF surface: every
  * cookie request must carry `X-Z77-App: 1` and, where the browser sends an
- * `Origin`, it must name this host; a POST must send one. Otherwise 403.
+ * `Origin`, it must name this host; a POST must send one. Otherwise 403 (throttled
+ * like a 401). A device cookie named twice in the raw header is a 401.
  *
  * One door opens WITHOUT a credential: the code sign-in of an app user
  * (`POST /api/v1/devices/login` and `/verify`, {@see ANONYMOUS_SLUGS}, ADR-058) —
@@ -101,6 +102,12 @@ class ApiKeyGuard implements RequestGuardInterface
                 if ($denied !== null) {
                     return $denied;
                 }
+                // The name twice in the raw header: one of them was planted (a sibling host under the
+                // parent domain) and PHP silently kept the first — whose is unknown. Refused instead
+                // of a `__Host-` cookie (ADR-057 amendment 2026-12-12, API-COOKIE-DUP-001).
+                if ($request->countCookie(self::DEVICE_COOKIE) > 1) {
+                    return $this->unauthThrottled() ?? $this->unauthorized('Invalid device.');
+                }
                 $principal = $devices->resolve($cookie);
                 if ($principal === null || !$principal->isDevice()) {
                     // Unknown, revoked, expired, app user inactive, person gone — one answer.
@@ -173,21 +180,25 @@ class ApiKeyGuard implements RequestGuardInterface
      * an Origin, where sent, must be this host; a POST must send one (every
      * current browser does). A 403 envelope when violated, null when fine.
      * GETs from the app may lack an Origin — same-origin GETs do not send one.
+     *
+     * Every denial counts against the same anonymous budget as a failed credential (30 per /64
+     * and hour, API-LOG-ANON-001): past it the answer is the unlogged 429, so a flood of
+     * header-less or foreign-origin requests stops reaching the disk like a 401 flood.
      */
-    private function appOriginDenied(Request $request): ?JsonResponse
+    private function appOriginDenied(Request $request): ?ResponseInterface
     {
         if (!$request->isAppRequest()) {
-            return $this->forbidden('Missing X-Z77-App header.');
+            return $this->unauthThrottled() ?? $this->forbidden('Missing X-Z77-App header.');
         }
 
         $origin = $request->getOrigin();
         if ($origin === null) {
-            return $request->isReadMethod() ? null : $this->forbidden('Missing Origin header.');
+            return $request->isReadMethod() ? null : ($this->unauthThrottled() ?? $this->forbidden('Missing Origin header.'));
         }
 
         return self::originMatchesHost($origin, $request->getHost())
             ? null
-            : $this->forbidden('Foreign origin.');
+            : ($this->unauthThrottled() ?? $this->forbidden('Foreign origin.'));
     }
 
     /** `https://example.ch[:port]` against the Host header (`example.ch[:port]`). */

@@ -20,6 +20,7 @@ use Z77\Core\Services\LayoutManager,
     Z77\Core\Exception\NotFoundException,
     Z77\Core\Exception\LayoutManagerException,
     Z77\Shared\Libraries\Convention\Naming,
+    Z77\Shared\Security\LocalPath,
     Z77\Core\DI,
     Z77\Core\Libraries\Seo\SeoLinks,
     Z77\Core\Libraries\Seo\SiteIdentity
@@ -91,24 +92,46 @@ abstract class AbstractBaseController
      * direct URL, a reload, a bookmark: no fetch header, so no dialog to fill and
      * no page template of its own (MODAL-PAGE-001, fetch.md). One answer for every
      * controller instead of a 500: 303 to the controller's `list`, the screen the
-     * dialog is opened from. The URL is the requested one with its action segment
-     * replaced — under any other spelling (an alias), or for `list` itself, the
-     * missing page stays the programming error it is.
+     * dialog is opened from. Only a request whose last path segment names the
+     * action qualifies — under any other spelling (an alias), or for `list`
+     * itself, the missing page stays the programming error it is.
+     *
+     * The target is built from the RESOLVED route (language prefix, module, group,
+     * controller), never from the raw path: routing drops empty segments and cleans
+     * the names, so `//backend@1.2.3.4/content/navigation/add` resolves locally while
+     * its raw path would answer `Location: //backend@1.2.3.4/…` — a network-path
+     * redirect to another host (SEC-REDIRECT-002).
      */
     private function dialogPageFallback(): RedirectResponse
     {
-        $uri  = DI::getRequest()->getRawRequestUri();
-        $path = rtrim(strtok($uri, '?#') ?: '', '/');
-        $cut  = strrpos($path, '/');
-        $last = $cut === false ? '' : substr($path, $cut + 1);
+        $request = DI::getRequest();
+        $uri     = $request->getRawRequestUri();
+        $path    = rtrim(strtok($uri, '?#') ?: '', '/');
+        $cut     = strrpos($path, '/');
+        $last    = $cut === false ? '' : substr($path, $cut + 1);
+
+        $refusal = "Action {$this->actionMethod} has no page template and no list to fall back to ({$uri}).";
+        $refuse  = static fn(): LayoutManagerException => new LayoutManagerException($refusal);
 
         if ($last === ''
             || strcasecmp(Naming::toActionMethod($last), $this->actionMethod) !== 0
             || strcasecmp($this->actionMethod, Naming::toActionMethod('list')) === 0
         ) {
-            throw new LayoutManagerException(
-                "Action {$this->actionMethod} has no page template and no list to fall back to ({$uri})."
-            );
+            throw $refuse();
+        }
+
+        // The prefix only when the URL carried one and still decides the language: a
+        // module whose account language rules (ADR-056) serves its pages prefix-less.
+        $segments = [$request->getModule(), $request->getGroup(), $request->getController(), 'list'];
+        if ($request->isLanguageFromUrl() && !$request->isLanguageFromAccount()) {
+            array_unshift($segments, $request->getLanguage());
+        }
+        $target = '/' . implode('/', array_map('rawurlencode', $segments));
+
+        // Belt and braces: the resolved names are cleaned already — anything that
+        // is not a plain local path still never reaches a Location header.
+        if (!LocalPath::isLocal($target)) {
+            throw $refuse();
         }
 
         // html() already took the session's flashes for this page — they belong on the list.
@@ -119,7 +142,7 @@ abstract class AbstractBaseController
             $this->messageService->pushMessageAfterRedirect($message['type'], $message['text']);
         }
 
-        return $this->redirect(substr($path, 0, $cut) . '/list', 303);
+        return $this->redirect($target, 303);
     }
 
     private function execute(): ResponseInterface

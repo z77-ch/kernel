@@ -58,4 +58,21 @@ final class ByteRange
 
         return [$start, min($end, $start + max(1, $max) - 1)];
     }
+
+    /**
+     * The `Range` header that still applies under `If-Range` (RFC 9110 §13.1.5,
+     * FILE-RESPONSE-HEAD-001): without `If-Range` the header as sent; with it, only when it
+     * names exactly this STRONG tag. A weak tag, a date (no answer here sends `Last-Modified`),
+     * another tag or no tag at all means the client holds another version: '' — the whole, 200,
+     * so a resumed download never splices two versions. A gate that reads the slice first asks
+     * here too, before {@see parse()}.
+     */
+    public static function underIfRange(string $range, ?string $ifRange, int|string|null $etag): string
+    {
+        if ($ifRange === null || trim($ifRange) === '') {
+            return $range;
+        }
+
+        return $etag !== null && trim($ifRange) === Etag::header($etag) ? $range : '';
+    }
 }

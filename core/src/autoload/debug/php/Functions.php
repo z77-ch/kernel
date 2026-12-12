@@ -124,6 +124,16 @@ function setOwnExceptionHandler()
             return false;   // very early error: no Request yet
         }
     };
+    // A stateless route (/api) answers JSON whatever its mode — a server-to-server client sends
+    // no Sec-Fetch-Mode and lands in Page mode. One decision for all three callbacks below: no
+    // HTML box on a stateless request either (DEBUG-STATELESS-001, EXT-KERNEL-05).
+    $isStateless = static function (): bool {
+        try {
+            return \Z77\Core\DI::getRequest()->isStateless();
+        } catch (\Throwable) {
+            return false;   // very early error: no Request yet
+        }
+    };
 
     // Gemeinsame Ausgabe-Funktion für alle Fehlerarten
     $renderError = function($type, $message, $file, $line, $trace = null) {
@@ -169,20 +179,15 @@ function setOwnExceptionHandler()
     };
 
     // Exceptions abfangen
-    set_exception_handler(function(\Throwable $e) use ($renderError, $isFetch) {
+    set_exception_handler(function(\Throwable $e) use ($renderError, $isFetch, $isStateless) {
         // Status first, before the box is printed: without it the request went out
         // as HTTP 200 (a user handler takes the error away from PHP's own 500).
         \Z77\Core\Exception\ExceptionHandler::markFailed();
 
         // A stateless route (/api) keeps its contract in DEBUG too: the JSON
         // error envelope, never this HTML box (api-envelope-v1).
-        try {
-            $stateless = \Z77\Core\DI::getRequest()->isStateless();
-        } catch (\Throwable) {
-            $stateless = false;   // very early error: no Request yet
-        }
         // Fetch mode likewise: handleUncaught() answers it as JSON (with the message in DEBUG).
-        if ($stateless || $isFetch()) {
+        if ($isStateless() || $isFetch()) {
             \Z77\Core\Exception\ExceptionHandler::handleUncaught($e);
             return;
         }
@@ -191,12 +196,13 @@ function setOwnExceptionHandler()
     });
 
     // Warnungen, Notices, usw. abfangen
-    set_error_handler(function($errno, $errstr, $errfile, $errline) use ($renderError, $isFetch) {
+    set_error_handler(function($errno, $errstr, $errfile, $errline) use ($renderError, $isFetch, $isStateless) {
         // Standard-Fehlerbehandlung ignorieren, wenn error_reporting ausgeschaltet ist
         if (!(error_reporting() & $errno)) {
             return false;
         }
-        if ($isFetch()) {
+        $stateless = $isStateless();
+        if ($stateless || $isFetch()) {
             $kind = match (true) {
                 ($errno & (E_DEPRECATED | E_USER_DEPRECATED)) !== 0 => "Deprecated",
                 ($errno & (E_WARNING | E_USER_WARNING)) !== 0       => "Warning",
@@ -204,6 +210,11 @@ function setOwnExceptionHandler()
             };
             $text = "PHP {$kind}: {$errstr} in {$errfile}:{$errline}";
             error_log($text);
+            if ($stateless) {
+                // The API envelope has no message channel, and a path in it is a leak — the log
+                // keeps it.
+                return true;
+            }
             try {
                 // Reaches the envelope while the answer is still being built; later only the log.
                 \Z77\Core\DI::getMessageService()->pushMessage('error', $text);
@@ -218,10 +229,10 @@ function setOwnExceptionHandler()
     });
 
     // Fatal Errors (Shutdown)
-    register_shutdown_function(function() use ($renderError, $isFetch) {
+    register_shutdown_function(function() use ($renderError, $isFetch, $isStateless) {
         $error = error_get_last();
         if ($error && in_array($error['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR])) {
-            if ($isFetch()) {
+            if ($isStateless() || $isFetch()) {
                 // A box would only garble the JSON further — the log keeps it.
                 error_log("PHP Fatal: {$error["message"]} in {$error["file"]}:{$error["line"]}");
                 return;

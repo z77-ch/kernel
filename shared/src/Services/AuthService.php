@@ -370,6 +370,12 @@ class AuthService
     /**
      * Projects a signed-in member account into the ACL identity.
      *
+     * ⚠️ The member realm is capped below `member` (ADR-029 amendment 2026-12-12, security.md
+     * MEM-REALM-CAP-001): the gate compares levels across realms, so a role at or above
+     * {@see AuthRole::MEMBER} on a member account — set by a project's activation hook, say —
+     * would open backend routes. Such roles are dropped here, with one log line per projection;
+     * a role the hierarchy does not know stays (it counts as level 0 at the gate).
+     *
      * @param ?string $language the account's own language (null = none chosen) — rendered by
      *        the kernel where the requested module opts in (`languageFromAccount`, ADR-056)
      */
@@ -379,6 +385,22 @@ class AuthService
         if ($existing !== null && ($existing['realm'] ?? AuthUser::REALM_BACKEND) === AuthUser::REALM_BACKEND) {
             return; // backend session present — never downgrade it
         }
+
+        $hierarchy = AuthRole::getRoleHierarchy();
+        $cap       = $hierarchy[AuthRole::MEMBER];
+        $kept      = [];
+        $dropped   = [];
+        foreach ($roles as $role) {
+            if (isset($hierarchy[$role]) && $hierarchy[$role] >= $cap) {
+                $dropped[] = (string)$role;
+                continue;
+            }
+            $kept[] = $role;
+        }
+        if ($dropped !== []) {
+            error_log('AuthService: member account ' . $accountId . ' carried roles at or above member, dropped from its identity: ' . implode(', ', $dropped));
+        }
+        $roles = $kept;
 
         $payload = [
             'id'        => $accountId,
