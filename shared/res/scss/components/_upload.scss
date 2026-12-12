@@ -192,11 +192,14 @@
 
 // The outcome sits AT the name (owner 2026-10-09: «Fehler per Flash oder
 // Fehler-Icon beim Dateinamen») — so the row says what happened to THIS file,
-// and the flash only summarises the run.
+// and the flash only summarises the run. A refusal's reason does NOT stand
+// here but in `__message` under the row, which wraps — on one line it was cut
+// off and widened the grid (hand check 2026-12-12).
 .z77-upload-row__status {
     display: flex;
     align-items: center;
     gap: 6px;
+    min-width: 0;
     font-size: 1rem;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
@@ -215,7 +218,9 @@
 
 .z77-upload-row__message {
     grid-column: 1 / -1;
+    min-width: 0;
     font-size: 1rem;
+    overflow-wrap: anywhere;   // a long file name in the reason must not widen the row
 }
 
 // A 5px bar under the row, as wide as the row: the progress of one file.

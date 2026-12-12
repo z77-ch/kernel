@@ -115,6 +115,7 @@ _Z77.upload = (function () {
         this.items    = [];
         this.running  = 0;
         this.commands = [];
+        this.announced = false;  // the run's summary flash is out — `done()` is reached twice
         this.panel    = null;   // the `cell` shape's queue: list + summary, shown in a window
         this.heading  = null;   // that window's title: the button's label · «3 von 20»
         this.win      = null;   // the window while it is open
@@ -230,13 +231,21 @@ _Z77.upload = (function () {
             this.items.forEach(function (item) { self.cancel(item); });
         }
 
-        list.forEach(function (file) {
+        // A new run: its summary is still owed. Set AFTER the cancels above, whose `finish()`
+        // would otherwise announce the previous run once more.
+        this.announced = false;
+
+        var added = list.map(function (file) {
             var item = { file: file, state: 'queued', loaded: 0, xhr: null };
             item.row = self.row(item);
             self.items.push(item);
             self.list.appendChild(item.row.el);
-
-            var why = self.reject(file);
+            return item;
+        });
+        // Refusals only once every file of this drop is queued: a refused FIRST file would
+        // otherwise settle the queue and announce the run before the others exist.
+        added.forEach(function (item) {
+            var why = self.reject(item.file);
             if (why) {
                 self.finish(item, 'error', why);
             }
@@ -473,8 +482,10 @@ _Z77.upload = (function () {
         } else if (answer.status === 'duplicate') {
             this.finish(item, 'skipped', message || _tr('js.upload.identical', 'identisch, schon vorhanden'));
         } else {
-            this.finish(item, 'done', message || _tr('js.upload.done', 'hochgeladen'));
+            // Commands BEFORE `finish()`: the last file's `finish()` reaches `done()`, which
+            // runs the kept commands once — kept afterwards, this file's would be lost.
             this.keepCommands(answer.commands);
+            this.finish(item, 'done', message || _tr('js.upload.done', 'hochgeladen'));
         }
         this.pump();
     };
@@ -551,13 +562,17 @@ _Z77.upload = (function () {
         item.row.fill.style.width = '100%';
         // A success shows what the endpoint said («1 Meldung importiert, 1 bereits vorhanden»),
         // else the translated «hochgeladen» — owner 2026-11-14: «fertig» told nothing.
-        item.row.text.textContent = message;
+        // A refusal shows only the short state at the name: its reason can be a sentence
+        // (a ZIP's per-file list) and goes into the wrapping message line under the row —
+        // in the one-line status it was cut off and widened the row (hand check 2026-12-12).
+        var label = state === 'error' ? _tr('js.upload.notSaved', 'nicht gespeichert') : message;
+        item.row.text.textContent = label;
 
         if (state === 'done' || state === 'error') {
             item.row.icon.hidden = false;
             item.row.icon.textContent = state === 'done' ? '✓' : '!';
         }
-        if (state === 'error' && message) {
+        if (state === 'error' && message && message !== label) {
             item.row.message.hidden = false;
             item.row.message.textContent = message;
         }
@@ -591,7 +606,10 @@ _Z77.upload = (function () {
         var pending = this.items.some(function (item) {
             return item.state === 'queued' || item.state === 'running' || item.state === 'asking';
         });
-        if (pending || this.items.length === 0) return;
+        // Both `finish()` and `pump()` reach here at the end of a run (the last file's
+        // `settle()` calls them in turn) — the summary goes out once (hand check 2026-12-12).
+        if (pending || this.items.length === 0 || this.announced) return;
+        this.announced = true;
 
         this.form.classList.remove('is-busy');
         this.form.classList.add('is-done');
