@@ -43,6 +43,10 @@ class ByteSourceResponse implements ResponseInterface
         // Always a download: nothing assembled from positions is shown in a browser.
         DeliveryPolicy::apply($this->mimeType, false, $this->filename);
         header('Cache-Control: ' . $this->cacheControl);
+        if (str_starts_with($this->cacheControl, 'public')) {
+            header_remove('Expires'); // the session limiter's, as FileResponse
+            header_remove('Pragma');
+        }
         header('ETag: ' . Etag::header($this->etag));
 
         if (Etag::matches($this->ifNoneMatch, $this->etag)) {

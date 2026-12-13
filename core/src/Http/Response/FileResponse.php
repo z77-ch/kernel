@@ -63,6 +63,13 @@ class FileResponse implements ResponseInterface
 
         DeliveryPolicy::apply($mime, $this->disposition === self::INLINE, $this->filename);
         header('Cache-Control: ' . ($this->cacheControl ?? 'private, no-cache'));
+        // A `public` answer on a session request: the `nocache` limiter put `Expires: 1981` and
+        // `Pragma: no-cache` beside it (SessionManager) — Cache-Control wins, but one lifetime
+        // only (seen on a first /media hit, 2026-12-13, DMS-PUBLIC-CACHE-001).
+        if (str_starts_with((string) $this->cacheControl, 'public')) {
+            header_remove('Expires');
+            header_remove('Pragma');
+        }
 
         if ($this->etag !== null) {
             header('ETag: ' . Etag::header($this->etag));
