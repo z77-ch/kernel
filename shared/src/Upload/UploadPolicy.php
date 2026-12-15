@@ -268,7 +268,8 @@ final class UploadPolicy
         if ($bytes >= 1024 * 1024) {
             $mb = $bytes / (1024 * 1024);
 
-            return rtrim(rtrim(number_format($mb, $mb < 10 ? 1 : 0, '.', ''), '0'), '.') . ' MB';
+            // Only «.0» goes, never the zero of a whole number: 20 MB read «2 MB» until 2026-12-15.
+            return preg_replace('/\.0$/', '', number_format($mb, $mb < 10 ? 1 : 0, '.', '')) . ' MB';
         }
 
         return max(1, (int) round($bytes / 1024)) . ' KB';

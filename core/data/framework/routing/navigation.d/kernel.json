@@ -233,5 +233,18 @@
         "param": "",
         "sort_key": 5,
         "parent_key": "service"
+    },
+    {
+        "key": "log-files",
+        "name": "Logs",
+        "module": "backend",
+        "group": "service",
+        "controller": "log-file",
+        "action": "list",
+        "slot": "",
+        "active": true,
+        "param": "",
+        "sort_key": 7,
+        "parent_key": "service"
     }
 ]
