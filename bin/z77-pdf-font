@@ -1,0 +1,72 @@
+#!/usr/bin/env php
+<?php
+/**
+ * z77 PDF font CLI — makes a TTF usable in the project's PDFs (docs/topics/pdf.md, PDF-FONT-002).
+ *
+ *   php vendor/bin/z77-pdf-font <font.ttf> [name] [--out=dir]
+ *
+ * Run from the project root. Writes `<name>.json` and `<name>.z` to
+ * `override/z77/shared/res/pdf-fonts/` (created when missing; another directory with --out) and
+ * prints which cp1252 characters the font lacks. Without a name the file's own name is used. The
+ * name then goes into `override/z77/shared/src/Config/pdfConfig.inc.php`, behind a role.
+ * A developer's tool: nothing calls it at runtime, the two files are committed with the project.
+ * Exit 0 = written, 1 = refused or failed.
+ */
+
+if (PHP_SAPI !== 'cli') {
+    fwrite(STDERR, "z77-pdf-font: CLI only.\n");
+    exit(1);
+}
+
+$arguments = [];
+$out       = null;
+foreach (array_slice($argv, 1) as $arg) {
+    if (str_starts_with($arg, '--out=')) {
+        $out = substr($arg, strlen('--out='));
+    } elseif (!str_starts_with($arg, '-')) {
+        $arguments[] = $arg;
+    } else {
+        $arguments = [];   // an unknown option: show the usage
+        break;
+    }
+}
+if (count($arguments) < 1 || count($arguments) > 2) {
+    fwrite(STDERR, "Usage: z77-pdf-font <font.ttf> [name] [--out=dir]\n");
+    exit(1);
+}
+
+// The project root, found upwards from the working directory (as z77-backup does).
+$root = null;
+for ($dir = str_replace('\\', '/', (string) getcwd()); $dir !== '' && $dir !== dirname($dir); $dir = dirname($dir)) {
+    if (is_file($dir . '/vendor/autoload.php') && is_file($dir . '/composer.json')) {
+        $root = $dir;
+        break;
+    }
+}
+if ($root === null) {
+    fwrite(STDERR, "z77-pdf-font: project root not found — run it from the project directory\n");
+    exit(1);
+}
+
+require_once $root . '/vendor/autoload.php';
+
+try {
+    $name = $arguments[1] ?? pathinfo($arguments[0], PATHINFO_FILENAME);
+    if ($out === null) {
+        $out = $root . '/override/z77/shared/' . \Z77\Shared\Pdf\PdfFonts::DIR;
+        if (!is_dir($out) && !mkdir($out, 0755, true) && !is_dir($out)) {
+            throw new \RuntimeException("cannot create {$out}");
+        }
+    }
+    $made = \Z77\Shared\Pdf\PdfFontConverter::convert($arguments[0], $out, $name);
+    echo "z77-pdf-font: written {$made['definition']}\n";
+    echo "z77-pdf-font: written {$made['font']} (" . round(filesize($made['font']) / 1024) . " KB, embedded in every PDF that uses it)\n";
+    echo $made['missing'] === []
+        ? "z77-pdf-font: the font has every cp1252 character\n"
+        : 'z77-pdf-font: ' . count($made['missing']) . ' cp1252 characters are missing and print as a plain substitute: ' . implode(' ', $made['missing']) . "\n";
+    echo "z77-pdf-font: now name '{$name}' behind a role in pdfConfig 'fonts'\n";
+    exit(0);
+} catch (\Throwable $e) {
+    fwrite(STDERR, 'z77-pdf-font: ' . $e->getMessage() . "\n");
+    exit(1);
+}

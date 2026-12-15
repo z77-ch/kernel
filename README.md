@@ -53,7 +53,7 @@ as one package rather than three cyclic ones. See
 **`Z77\Shared` — platform building blocks for the modules**
 
 Auth and roles, forms (`FormGuard`, public form handler), listing (`ListDefinition` and the list
-partials), paging, upload component (`UploadPolicy` with `$before` — a window the upload button opens first — and `inputId()`; `partials/uploadField` — one file that travels with its form), write-once file archive (`Files\WriteOnceStore`), tree (`TreeService`), money (`Money`, `AmountFormat`), PDF writer
+partials), paging, upload component (`UploadPolicy` with `$before` — a window the upload button opens first — and `inputId()`; `partials/uploadField` — one file that travels with its form), write-once file archive (`Files\WriteOnceStore`), tree (`TreeService`), money (`Money`, `AmountFormat`), PDF writer (Helvetica, or the project's own fonts through `pdfConfig`)
 and QR encoder facades (the Swiss QR-bill itself is built in module-debtor on top of them), payment
 identifiers (`Payment\Iban`, `QrReference`, `ScorReference`, `Mod97` — shared by module-debtor and
 module-creditor), mail, jobs (`z77-run`), backup/restore, import (staging, plan, apply), statistics,
@@ -74,6 +74,7 @@ convention (`Z77\Persistence\{Driver}\Bootstrap`) — `z77/persistence-doctrine`
 | `z77-run` | the single cron entry: runs the due jobs, silent unless a job fails (ADR-031) |
 | `z77-backup {data\|db\|full}` | one backup with retention (ADR-028) |
 | `z77-restore` | reads an SQL dump back into the database |
+| `z77-pdf-font <font.ttf> [name]` | makes a TTF usable in the project's PDFs |
 
 ## Screens
 

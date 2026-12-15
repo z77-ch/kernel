@@ -6,8 +6,9 @@ namespace Z77\Shared\Pdf;
  * The vendored writer, bent to the facade: the running header and footer
  * become hooks the LAYOUT sets ({@see PdfDocument::onPageStart()} /
  * {@see PdfDocument::onPageEnd()}) instead of a subclass per document, and
- * three readings the facade needs are exposed (the break margin, the font
- * size in mm, the line count of a wrapped text).
+ * the readings the facade needs are exposed (the break margin, the font
+ * size in mm, the characters the current font lacks, the line count of a
+ * wrapped text).
  *
  * @internal package use only — consumers draw through {@see PdfDocument}.
  */
@@ -60,6 +61,30 @@ final class PdfWriter extends \FPDF
     public function fontSizeMm(): float
     {
         return $this->FontSize;
+    }
+
+    /**
+     * The cp1252 codes the CURRENT font has no character for — a project's
+     * font names them in its definition ({@see PdfFontConverter}), a core
+     * font has every one.
+     *
+     * @return list<int>
+     */
+    public function missingCharacters(): array
+    {
+        return $this->CurrentFont['missing'] ?? [];
+    }
+
+    /** The selected font as {@see restoreFont()} takes it back. @return array{0: string, 1: string, 2: float} */
+    public function currentFont(): array
+    {
+        return [$this->FontFamily, $this->FontStyle . ($this->underline ? 'U' : ''), $this->FontSizePt];
+    }
+
+    /** @param array{0: string, 1: string, 2: float} $font from {@see currentFont()} */
+    public function restoreFont(array $font): void
+    {
+        $this->SetFont(...$font);
     }
 
     /**

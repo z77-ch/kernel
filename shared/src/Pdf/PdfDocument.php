@@ -28,9 +28,15 @@ use Z77\Shared\Qr\QrCode;
  * UTF-8 at the API and converted ONCE here to the core fonts' cp1252
  * ({@see enc()}): what cp1252 lacks is transliterated (`Ș` → `S`), the
  * typographic dashes and quotes mapped — a layout never sees the encoding.
- * The one font family is Helvetica (the 14 core fonts need no embedding; the
- * QR-bill guidelines ask for Helvetica / Arial / Liberation Sans). An image
- * is PNG / JPEG / GIF by path.
+ * An image is PNG / JPEG / GIF by path.
+ *
+ * The font is Helvetica (the 14 core fonts need no embedding) unless the
+ * project names its own in `pdfConfig` ({@see PdfFonts}, PDF-FONT-002). A
+ * layout never names a family: it asks for a ROLE — {@see font()} `''` for
+ * running text, `'B'` for titles and totals, {@see mono()} — and the project
+ * decides which file stands behind it. Only the fonts a document uses are
+ * embedded. What must stay in Helvetica (the QR-bill's payment part) is
+ * drawn inside {@see withCoreFont()}.
  *
  * Page breaks: {@see autoPageBreak()} sets the bottom margin at which the
  * writer breaks inside a flowed text block; {@see ensureSpace()} breaks
@@ -48,9 +54,58 @@ use Z77\Shared\Qr\QrCode;
  */
 final class PdfDocument
 {
+    /** The core font — without a project font, and inside {@see withCoreFont()}. */
     public const FONT = 'Helvetica';
 
+    /** `font()`'s style => the role a project's font is configured for. */
+    private const ROLES = [
+        ''   => PdfFonts::TEXT,
+        'B'  => PdfFonts::STRONG,
+        'I'  => PdfFonts::TEXT_ITALIC,
+        'BI' => PdfFonts::STRONG_ITALIC,
+        'M'  => PdfFonts::ACCENT,
+    ];
+
+    /** Role => the core font's style; Helvetica has no third cut and no mono, both are its regular. */
+    private const CORE_STYLES = [
+        PdfFonts::TEXT          => '',
+        PdfFonts::STRONG        => 'B',
+        PdfFonts::TEXT_ITALIC   => 'I',
+        PdfFonts::STRONG_ITALIC => 'BI',
+        PdfFonts::ACCENT        => '',
+        PdfFonts::MONO          => '',
+    ];
+
+    /**
+     * What stands in for a cp1252 character the current font lacks: the sign's plain spelling.
+     * Accented letters are not listed, {@see substituteOf()} takes their base letter.
+     */
+    private const PLAIN = [
+        "\u{00B9}" => '1', "\u{00B2}" => '2', "\u{00B3}" => '3',
+        "\u{00BC}" => '1/4', "\u{00BD}" => '1/2', "\u{00BE}" => '3/4',
+        "\u{00A0}" => ' ', "\u{00AD}" => '-', "\u{2013}" => '-', "\u{2014}" => '-', "\u{2026}" => '...',
+        "\u{2018}" => "'", "\u{2019}" => "'", "\u{201A}" => "'", "\u{00B4}" => "'", '`' => "'",
+        "\u{201C}" => '"', "\u{201D}" => '"', "\u{201E}" => '"', "\u{00AB}" => '"', "\u{00BB}" => '"',
+        "\u{2039}" => "'", "\u{203A}" => "'", "\u{2022}" => '-', "\u{00B7}" => '-', "\u{00D7}" => 'x',
+        "\u{00B1}" => '+/-', "\u{00A6}" => '|', "\u{20AC}" => 'EUR', "\u{00A3}" => 'GBP', "\u{00A5}" => 'JPY', "\u{2122}" => '(TM)', "\u{00A9}" => '(C)', "\u{00AE}" => '(R)',
+        "\u{00BA}" => 'o', "\u{00AA}" => 'a', "\u{00B5}" => 'u', "\u{0192}" => 'f',
+        "\u{00E4}" => 'ae', "\u{00F6}" => 'oe', "\u{00FC}" => 'ue', "\u{00C4}" => 'Ae', "\u{00D6}" => 'Oe', "\u{00DC}" => 'Ue',
+        "\u{00DF}" => 'ss', "\u{00E6}" => 'ae', "\u{00C6}" => 'AE', "\u{0153}" => 'oe', "\u{0152}" => 'OE',
+    ];
+
+    private const ACCENTED = 'ÀÁÂÃÅÇÈÉÊËÌÍÎÏÐÑÒÓÔÕØÙÚÛÝŠŽŸàáâãåçèéêëìíîïðñòóôõøùúûýÿšž';
+    private const BASES    = 'AAAAACEEEEIIIIDNOOOOOUUUYSZYaaaaaceeeeiiiidnooooouuuyysz';
+
     private PdfWriter $writer;
+
+    /** The project's own fonts; null = Helvetica for everything. */
+    private readonly ?PdfFonts $fonts;
+
+    /** Inside {@see withCoreFont()}: every role is Helvetica. */
+    private bool $coreFont = false;
+
+    /** @var array<string, array<string, string>> font family => cp1252 byte it lacks => what is printed instead */
+    private array $substitutes = [];
 
     private ?TemplateRenderer $renderer = null;
 
@@ -67,7 +122,8 @@ final class PdfDocument
         $this->writer->SetMargins(0, 0, 0);
         $this->writer->SetAutoPageBreak(false);
         $this->writer->AliasNbPages();
-        $this->writer->SetFont(self::FONT, '', 10);
+        $this->fonts = PdfFonts::fromConfig();
+        $this->font('', 10);
         $this->writer->SetCreator('z77');
     }
 
@@ -76,6 +132,7 @@ final class PdfDocument
      * is a writer size name (`A4`, `A5`, `Letter`) or [width, height] in mm.
      *
      * @param string|array{0: float, 1: float} $size
+     * @throws \RuntimeException the project's `pdfConfig` names a font that cannot be used
      */
     public static function create(string $title, string $author = '', string $orientation = 'P', string|array $size = 'A4'): self
     {
@@ -133,7 +190,7 @@ final class PdfDocument
     /** Runs on every new page AFTER it was added (the running header); receives this document. */
     public function onPageStart(callable $hook): self
     {
-        $this->writer->onPageStart = $hook;
+        $this->writer->onPageStart = $this->inProjectFont($hook);
 
         return $this;
     }
@@ -141,9 +198,23 @@ final class PdfDocument
     /** Runs on every page when it is left or at output (the running footer); receives this document. */
     public function onPageEnd(callable $hook): self
     {
-        $this->writer->onPageEnd = $hook;
+        $this->writer->onPageEnd = $this->inProjectFont($hook);
 
         return $this;
+    }
+
+    /** A running header or footer is the layout's, also when the page turns inside {@see withCoreFont()}. */
+    private function inProjectFont(callable $hook): callable
+    {
+        return function () use ($hook): void {
+            $coreFont       = $this->coreFont;
+            $this->coreFont = false;
+            try {
+                $hook($this);
+            } finally {
+                $this->coreFont = $coreFont;
+            }
+        };
     }
 
     // ── sections: several documents in one file ─────────────────────────
@@ -219,10 +290,71 @@ final class PdfDocument
 
     // ── style ───────────────────────────────────────────────────────────
 
-    /** Helvetica in $style '' | 'B' | 'I' | 'BI' at $size points. */
+    /**
+     * The font of a ROLE at $size points — the project's file for it, or Helvetica:
+     *
+     *   ''   running text      'B'  titles, table heads, totals
+     *   'I'  running text, italic      'BI' the same for 'B'
+     *   'M'  the project's third cut (`pdfConfig` `accent`) — no layout of the framework uses it
+     *
+     * A letter stands for the use, not for a weight: a project may put a Light behind '' and a
+     * Medium behind 'B'. A cut the project does not have falls back — 'I' and 'M' to '', 'BI' to
+     * 'B'; in Helvetica 'M' is the regular. An added 'U' underlines.
+     */
     public function font(string $style = '', float $size = 10): self
     {
-        $this->writer->SetFont(self::FONT, $style, $size);
+        $key = str_replace('U', '', strtoupper($style), $underline);
+        $key = $key === 'IB' ? 'BI' : $key;
+        if (!isset(self::ROLES[$key])) {
+            throw new \InvalidArgumentException("PDF font style '{$style}' — known are '', 'B', 'I', 'BI' and 'M'");
+        }
+
+        return $this->select(self::ROLES[$key], $size, $underline > 0);
+    }
+
+    /** The project's monospaced font (`pdfConfig` `mono`) at $size points; without one the font of the running text. */
+    public function mono(float $size = 10): self
+    {
+        return $this->select(PdfFonts::MONO, $size);
+    }
+
+    private function select(string $role, float $size, bool $underline = false): self
+    {
+        if ($this->fonts === null || $this->coreFont) {
+            $this->writer->SetFont(self::FONT, self::CORE_STYLES[$role] . ($underline ? 'U' : ''), $size);
+
+            return $this;
+        }
+        $file   = $this->fonts->fileOf($role);
+        $family = 'project:' . basename($file, '.json');   // by FILE: two roles on one file embed it once
+        $this->writer->AddFont($family, '', basename($file), dirname($file));
+        $this->writer->SetFont($family, $underline ? 'U' : '', $size);
+
+        return $this;
+    }
+
+    /**
+     * Runs $draw with EVERY role in Helvetica, whatever the project configured — for a block whose
+     * font is prescribed (the payment part of a QR-bill). The font selected before is selected
+     * again afterwards, also when $draw throws; a page hook that runs meanwhile draws in the
+     * project's font. Without a project font nothing changes.
+     */
+    public function withCoreFont(callable $draw): self
+    {
+        if ($this->fonts === null || $this->coreFont) {
+            $draw();
+
+            return $this;
+        }
+        $font           = $this->writer->currentFont();
+        $this->coreFont = true;
+        try {
+            $this->select(PdfFonts::TEXT, $font[2]);
+            $draw();
+        } finally {
+            $this->coreFont = false;
+            $this->writer->restoreFont($font);
+        }
 
         return $this;
     }
@@ -287,7 +419,7 @@ final class PdfDocument
     {
         $encoded = $this->enc($text);
         $width   = $this->writer->GetStringWidth($encoded);
-        // Vertically centred on the cap height (Helvetica ≈ 0.72 em): the baseline lies half of it below $cy.
+        // Vertically centred on the cap height (≈ 0.72 em, Helvetica's): the baseline lies half of it below $cy.
         $this->writer->rotatedText($cx - $width / 2, $cy + $this->writer->fontSizeMm() * 0.36, $encoded, $degrees, $cx, $cy);
 
         return $this;
@@ -501,8 +633,45 @@ final class PdfDocument
         return $this->writer->Output('S');
     }
 
-    /** The writer's text encoding — UTF-8 in, cp1252 out, the rest transliterated. */
+    /**
+     * The writer's text encoding — UTF-8 in, cp1252 out, the rest transliterated. What the CURRENT
+     * font has no character for is replaced here as well, so a width is always measured on the
+     * text that is drawn.
+     */
     public function enc(string $text): string
+    {
+        $encoded = $this->toCp1252($text);
+        $missing = $this->writer->missingCharacters();
+        if ($missing === [] || $encoded === '') {
+            return $encoded;
+        }
+        $family = $this->writer->currentFont()[0];
+        if (!isset($this->substitutes[$family])) {
+            $lacks = array_fill_keys(array_map('chr', $missing), true);
+            foreach ($missing as $code) {
+                $this->substitutes[$family][chr($code)] = self::substituteOf($code, $lacks);
+            }
+        }
+
+        return strtr($encoded, $this->substitutes[$family]);
+    }
+
+    /**
+     * The plain spelling of cp1252 $code in a font that $lacks it — «2» for «²», the base letter
+     * for an accented one; «?» when the font has no such spelling either.
+     *
+     * @param array<string, true> $lacks the cp1252 bytes the font has no character for
+     */
+    private static function substituteOf(int $code, array $lacks): string
+    {
+        $char  = (string) iconv('Windows-1252', 'UTF-8', chr($code));
+        $at    = mb_strpos(self::ACCENTED, $char);
+        $plain = self::PLAIN[$char] ?? ($at !== false ? self::BASES[$at] : '?');
+
+        return array_intersect_key(array_flip(str_split($plain)), $lacks) === [] ? $plain : (isset($lacks['?']) ? ' ' : '?');
+    }
+
+    private function toCp1252(string $text): string
     {
         $mapped = strtr($text, [
             "\u{2212}" => '-',  // minus sign (AmountFormat)
