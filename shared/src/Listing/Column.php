@@ -35,7 +35,7 @@ namespace Z77\Shared\Listing;
  * and is not fixed ({@see isChoosable()}); the user's choice stores the ids it hides.
  *
  * `offByDefault` (owner 2026-12-09, the first users the contact list's «Gruppen» and the
- * «Kundennr.» a role module contributes) makes a choosable column part of the list but NOT of its
+ * «Kd-Nr.» a role module contributes) makes a choosable column part of the list but NOT of its
  * default set: without a stored choice it is hidden, «Spalten» offers it unticked, and a user who
  * ticks it has it stored as SHOWN (`UserPreferences` `list_columns_shown`) — the hidden-only
  * storage would otherwise show it to every user who chose anything before it existed.
