@@ -8,6 +8,14 @@
 // Bootstrap publishes these as constants, which makes them readable from a web
 // request and from a cron entry that boots the framework alike.
 return [
+    // A NEW installation is a DEMO: every PDF it creates carries the stamp «Demo», a QR-bill
+    // prints a sample account instead of the entered one, and the backend's top bar says «Demo».
+    // Going live is one deliberate step on the server: take this line out, or set it to false.
+    // A file WITHOUT the key is a real installation (files written before the key existed).
+    // No screen changes it — whoever tries a demo out is an admin there.
+    // Read by Z77\Shared\Site\Installation, documented in docs/topics/bootstrap.md.
+    'isDemo' => true,
+
     // Absolute origin of this installation, e.g. 'https://kunde.ch' — the source
     // for every URL generated to leave the request: mail links (magic login,
     // registration confirmation, activation) and the SEO canonical/hreflang set.

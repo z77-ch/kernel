@@ -38,7 +38,7 @@ final class DashboardEntry
     private const OPENS = [self::OPEN_PAGE, self::OPEN_WINDOW, self::OPEN_DIALOG];
 
     /**
-     * @param list<string>          $route  [module, group, controller, action]; [] = no target (an unavailable line)
+     * @param list<string>          $route  [module, group, controller, action]; [] = no target (an unavailable line, a notice)
      * @param array<string, scalar> $query
      * @param bool                  $linked false = the entry is shown as plain text; the route still places it
      *                                      and decides who sees it (only a figure may be unlinked)
@@ -121,6 +121,16 @@ final class DashboardEntry
     public static function unavailable(string $label): self
     {
         return new self(self::KIND_PENDING, Severity::Todo, $label, [], [], null, null, self::OPEN_PAGE);
+    }
+
+    /**
+     * A pending line no screen can settle (owner 2026-12-15, first user: the demo installation, a
+     * line in a file on the server) — no target, so no link, no tile and NO access check: the
+     * contributor decides who gets it.
+     */
+    public static function notice(Severity $severity, string $label): self
+    {
+        return new self(self::KIND_PENDING, $severity, $label, [], [], null, null, self::OPEN_PAGE);
     }
 
     public function isPending(): bool

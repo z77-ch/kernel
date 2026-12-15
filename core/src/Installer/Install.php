@@ -11,6 +11,7 @@ use Z77\Shared\Auth\PasswordPolicy;
 use Z77\Shared\Auth\PasswordTier;
 use Z77\Shared\Import\ImportSourceException;
 use Z77\Shared\Import\NavigationSeeds;
+use Z77\Shared\Site\Installation;
 
 /**
  * Composer post-install / post-update script.
@@ -259,6 +260,7 @@ class Install
         }
 
         $this->reportMissingCanonicalBaseUrl();
+        $this->reportDemo();
         $this->reportUnregisteredModules();
 
         // Last thing shown, so the developer can't miss it: what was refreshed silently,
@@ -1520,7 +1522,35 @@ class Install
      */
     private function writeSystemConfig(): void
     {
-        $this->writeSeedOnceConfig(self::SYSTEM_CONFIG, $this->systemConfig, 'System');
+        $this->writeSeedOnceConfig(self::SYSTEM_CONFIG, $this->systemConfig, 'System', [
+            'isDemo' => "Every PDF is stamped «Demo» and a QR-bill prints a sample account.\n"
+                . "Going live: remove this line or set it to false.",
+        ]);
+    }
+
+    /**
+     * Printed after the install log while the installation is a demo: the seed makes every new
+     * one a demo, and taking the flag out is a deliberate step nobody should have to discover on
+     * the first real invoice.
+     */
+    private function reportDemo(): void
+    {
+        $notice = self::demoNotice($this->trailingSlash($this->clientConfigDir()) . self::SYSTEM_CONFIG . '.inc.php');
+        if ($notice !== null) {
+            $this->io->write('<bg=yellow;fg=black> ' . $notice . ' </>');
+        }
+    }
+
+    /** The notice line for an installed systemConfig file, null for a real installation or no file. */
+    public static function demoNotice(string $systemConfigFile): ?string
+    {
+        $values = is_file($systemConfigFile) ? require $systemConfigFile : null;
+        if (!is_array($values) || !Installation::meansDemo($values)) {
+            return null;
+        }
+
+        return "Demo installation: every PDF is stamped «Demo» and a QR-bill prints a sample account. "
+            . "Going live: remove 'isDemo' from config/client/systemConfig.inc.php.";
     }
 
     /**
@@ -1573,10 +1603,12 @@ class Install
 
     /**
      * Seed-once writer for a plain key → value config in config/client/:
-     * written when absent, never overwritten, no per-key comments. (The
-     * backup config keeps its own writer for the retention comment.)
+     * written when absent, never overwritten. (The backup config keeps its
+     * own writer for the retention comment.)
+     *
+     * @param array<string, string> $notes key → the comment above it, one or more lines
      */
-    private function writeSeedOnceConfig(string $configName, array $values, string $label): void
+    private function writeSeedOnceConfig(string $configName, array $values, string $label, array $notes = []): void
     {
         $dir  = $this->clientConfigDir();
         $name = $configName . '.inc.php';
@@ -1592,6 +1624,9 @@ class Install
         $content  = $this->header($name, self::NOTE_SEED_ONCE);
         $content .= "return [\n";
         foreach ($values as $key => $value) {
+            foreach (isset($notes[$key]) ? explode("\n", $notes[$key]) : [] as $line) {
+                $content .= "    // {$line}\n";
+            }
             $content .= "    '{$key}' => " . $this->exportPhpValue($value) . ",\n";
         }
         $content .= "];\n";

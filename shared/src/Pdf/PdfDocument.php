@@ -4,6 +4,7 @@ namespace Z77\Shared\Pdf;
 
 use Z77\Core\Services\TemplateRenderer;
 use Z77\Shared\Qr\QrCode;
+use Z77\Shared\Site\Installation;
 
 /**
  * PDF generation — the framework facade over the vendored FPDF writer (see
@@ -51,6 +52,9 @@ use Z77\Shared\Qr\QrCode;
  * {@see sectionPageNo()} / {@see sectionPageCount()} number the pages per
  * document (the invoice prints «Seite 1 von 2» of ITS pages, not the
  * file's).
+ *
+ * On a demo installation ({@see Installation::isDemo()}) the writer stamps every page «Demo» at
+ * output; a layout knows nothing of it.
  */
 final class PdfDocument
 {
@@ -118,7 +122,7 @@ final class PdfDocument
     /** @param string|array{0: float, 1: float} $size */
     private function __construct(string $orientation, string|array $size)
     {
-        $this->writer = new PdfWriter($this, $orientation, 'mm', $size);
+        $this->writer = new PdfWriter($this, $orientation, 'mm', $size, Installation::isDemo());
         $this->writer->SetMargins(0, 0, 0);
         $this->writer->SetAutoPageBreak(false);
         $this->writer->AliasNbPages();

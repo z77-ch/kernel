@@ -10,10 +10,21 @@ namespace Z77\Shared\Pdf;
  * size in mm, the characters the current font lacks, the line count of a
  * wrapped text).
  *
+ * The DEMO STAMP is put on here, in {@see _putpages()}, after a page is finished: no layout,
+ * hook or project override can leave it out, and it lies OVER the content — a picture or a
+ * filled area does not hide it.
+ *
  * @internal package use only — consumers draw through {@see PdfDocument}.
  */
 final class PdfWriter extends \FPDF
 {
+    /** The stamp of a demo installation: across the page, and one line at its upper edge. */
+    public const DEMO_STAMP = 'Demo';
+    public const DEMO_LINE  = 'Demo-Dokument: ungültig und nicht zahlbar';
+
+    /** How much of the content the stamp covers (0 = invisible, 1 = opaque): the text under it stays readable. */
+    private const DEMO_OPACITY = 0.22;
+
     /** @var callable|null fn(PdfDocument): void */
     public $onPageStart = null;
 
@@ -26,9 +37,13 @@ final class PdfWriter extends \FPDF
     /** The open page already got its footer ({@see startSection()}) — the next `AddPage()` must not draw another. */
     private bool $pageEnded = false;
 
-    public function __construct(private readonly PdfDocument $document, string $orientation, string $unit, string|array $size)
+    /** @param bool $demo every page gets the demo stamp ({@see \Z77\Shared\Site\Installation::isDemo()}) */
+    public function __construct(private readonly PdfDocument $document, string $orientation, string $unit, string|array $size, private readonly bool $demo = false)
     {
         parent::__construct($orientation, $unit, $size);
+        if ($demo) {
+            $this->PDFVersion = '1.4';   // transparency; before output, the header is written first
+        }
     }
 
     /** Called by the writer after each AddPage(). */
@@ -216,6 +231,49 @@ final class PdfWriter extends \FPDF
                 $this->pages[$n] = str_replace($alias, (string) ($last - $first + 1), $this->pages[$n]);
             }
         }
+        if ($this->demo) {
+            $this->stampPages();
+        }
         parent::_putpages();
+    }
+
+    /** The demo stamp's transparency, beside the fonts and images the pages share. */
+    protected function _putresourcedict()
+    {
+        parent::_putresourcedict();
+        if ($this->demo) {
+            $this->_put(sprintf('/ExtGState <</GSdemo <</Type /ExtGState /ca %.2F>>>>', self::DEMO_OPACITY));
+        }
+    }
+
+    /**
+     * Appends the stamp to every finished page, in Helvetica whatever the project's font: the
+     * word along the page's diagonal, sized to the page, and the line at the upper edge. Every
+     * state it needs is set inside its own `q … Q`.
+     */
+    private function stampPages(): void
+    {
+        $this->AddFont('helvetica', 'B');
+        $font  = $this->fonts['helveticaB'];
+        $width = static fn(string $text): float => array_sum(array_map(static fn(string $c): int => $font['cw'][$c], str_split($text))) / 1000;
+        $line  = (string) mb_convert_encoding(self::DEMO_LINE, 'Windows-1252', 'UTF-8');
+        [$defaultW, $defaultH] = $this->DefOrientation === 'P' ? $this->DefPageSize : array_reverse($this->DefPageSize);
+        for ($n = 1; $n <= $this->page; $n++) {
+            [$w, $h] = $this->PageInfo[$n]['size'] ?? [$defaultW * $this->k, $defaultH * $this->k];
+            $angle = atan2($h, $w);
+            $c     = cos($angle);
+            $s     = sin($angle);
+            $size  = 0.6 * hypot($w, $h) / $width(self::DEMO_STAMP);
+            $left  = $width(self::DEMO_STAMP) * $size / 2;
+            $down  = 0.36 * $size;   // half the cap height
+            $this->pages[$n] .= sprintf(
+                "q /GSdemo gs 0.75 0 0 rg BT 0 Tw /F%d %.2F Tf %.5F %.5F %.5F %.5F %.2F %.2F Tm (%s) Tj ET Q\n",
+                $font['i'], $size, $c, $s, -$s, $c, $w / 2 - $left * $c + $down * $s, $h / 2 - $left * $s - $down * $c, self::DEMO_STAMP
+            );
+            $this->pages[$n] .= sprintf(
+                "q 0.75 0 0 rg BT 0 Tw /F%d 7 Tf %.2F %.2F Td (%s) Tj ET Q\n",
+                $font['i'], ($w - $width($line) * 7) / 2, $h - 10, $this->_escape($line)
+            );
+        }
     }
 }
