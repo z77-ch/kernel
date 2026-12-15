@@ -131,6 +131,19 @@
         "parent_key": "stammdaten-system"
     },
     {
+        "key": "access-log",
+        "name": "Anmeldeprotokoll",
+        "module": "backend",
+        "group": "system",
+        "controller": "access-log",
+        "action": "list",
+        "slot": "",
+        "active": true,
+        "param": "",
+        "sort_key": 2,
+        "parent_key": "stammdaten-system"
+    },
+    {
         "key": "service",
         "name": "Service",
         "module": "",

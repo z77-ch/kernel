@@ -1,7 +1,8 @@
 <?php
 namespace Z77\Shared\Services;
 
-use Z77\Shared\Auth\AuthUser,
+use Z77\Shared\Auth\AccessLog,
+    Z77\Shared\Auth\AuthUser,
     Z77\Shared\Auth\SessionPolicy,
     Z77\Shared\Entities\BackendUser,
     Z77\Shared\Libraries\Convention\Naming,
@@ -25,6 +26,8 @@ class AuthService
     private ?AuthUser  $currentUser  = null;
     private ?BackendUser $verifiedUser = null;
     private bool $secondFactorPassed = false;
+    /** What proved the person, for the sign-in log: `password` | `code` | `device`. */
+    private string $provenBy = 'password';
     private ?SessionPolicy $sessionPolicy;
 
     /** @param ?SessionPolicy $sessionPolicy null = the installation's (`config/client/auth.inc.php`), read on first use */
@@ -291,6 +294,7 @@ class AuthService
             return null;
         }
         $this->verifiedUser = $user;
+        $this->provenBy     = 'password';
         return $this;
     }
 
@@ -303,6 +307,7 @@ class AuthService
     {
         $this->verifiedUser       = $user;
         $this->secondFactorPassed = true;
+        $this->provenBy           = 'code';
         return $this;
     }
 
@@ -318,6 +323,7 @@ class AuthService
     {
         $this->verifiedUser       = $user;
         $this->secondFactorPassed = $coversSecondFactor;
+        $this->provenBy           = 'device';
         return $this;
     }
 
@@ -350,12 +356,18 @@ class AuthService
         $this->currentUser = new AuthUser($payload);
         $this->sessionManager->set('auth_user', $payload);
         $this->sessionManager->remove(self::EXPIRED_KEY);
+        // Every backend door passes here, a project's own too (access-log.md).
+        AccessLog::write('login', AccessLog::BACKEND, $user->getId(), $user->getUsername(), $this->provenBy);
     }
 
     public function logout(): void
     {
+        $data = $this->sessionManager->get('auth_user', null);
         $this->currentUser = null;
         $this->sessionManager->remove('auth_user');
+        if (is_array($data) && ($data['realm'] ?? AuthUser::REALM_BACKEND) === AuthUser::REALM_BACKEND) {
+            AccessLog::write('logout', AccessLog::BACKEND, (int) ($data['id'] ?? 0), (string) ($data['user_name'] ?? ''));
+        }
     }
 
     // ── member realm (ADR-029 second decision) ─────────────────────────────

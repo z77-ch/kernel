@@ -4,6 +4,7 @@ namespace Z77\Core\Exception;
 use Z77\Core\DI;
 use Z77\Core\Http\RequestMode;
 use Z77\Core\Http\Response\SecurityHeaders;
+use Z77\Shared\Alert\ErrorAlarm;
 
 class ExceptionHandler
 {
@@ -111,11 +112,15 @@ class ExceptionHandler
      * error is logged, the client gets a generic 500 without internals.
      * `display_errors` on: message and trace, as PHP itself would show them.
      * A stateless route (/api) keeps its JSON envelope (handle()).
+     *
+     * The operator is told by mail ({@see ErrorAlarm}, access-log.md): silent in
+     * DEBUG, after the answer, and it can neither throw nor change what follows.
      */
     public static function handleUncaught(\Throwable $e): void
     {
         self::markFailed();
         error_log('Uncaught ' . $e);
+        self::tellOperator(static fn() => ErrorAlarm::raise($e));
 
         if (self::isStatelessRequest()) {
             self::handle($e);   // JSON envelope, never a trace; exits
@@ -166,6 +171,7 @@ class ExceptionHandler
             return;
         }
         self::markFailed();
+        self::tellOperator(static fn() => ErrorAlarm::raiseFatal($error));
 
         // `display_errors` off: PHP printed nothing, so the body would be the
         // half-rendered page (or empty). Same generic body as handleUncaught().
@@ -176,6 +182,16 @@ class ExceptionHandler
             header('Content-Type: text/html; charset=utf-8');
             SecurityHeaders::send();
             echo '<h1>500</h1>';
+        }
+    }
+
+    /** The alarm never throws; this covers the class itself missing (a half-uploaded release). */
+    private static function tellOperator(\Closure $report): void
+    {
+        try {
+            $report();
+        } catch (\Throwable $e) {
+            error_log('ExceptionHandler: error alarm failed — ' . $e->getMessage());
         }
     }
 

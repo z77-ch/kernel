@@ -73,5 +73,20 @@ return [
             'recipientsOnly' => true,
             'note'           => 'Alarm, wenn für eine Adresse das Tageslimit an Anmeldecodes der z77 App erreicht ist',
         ],
+        // Who is told when a sign-in door is under attack: 20 refused attempts within an hour, or a
+        // remembered device whose token was copied (AccessAlarm, docs/topics/access-log.md). Own
+        // mail template, so only the recipients are offered; no recipient = nobody is told.
+        'accessAlarm' => [
+            'to'             => '',
+            'recipientsOnly' => true,
+            'note'           => 'Alarm, wenn viele Anmeldungen abgewiesen werden oder ein gemerktes Gerät möglicherweise kopiert wurde',
+        ],
+        // Who is told when a page answers with an error 500 (ErrorAlarm, docs/topics/access-log.md):
+        // the place of the error, never its message. Same shape, no recipient = nobody is told.
+        'errorAlarm' => [
+            'to'             => '',
+            'recipientsOnly' => true,
+            'note'           => 'Meldung, wenn eine Seite wegen eines Fehlers nicht angezeigt werden konnte (Fehler 500)',
+        ],
     ],
 ];
