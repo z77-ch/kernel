@@ -10,19 +10,19 @@
 <p>So suchst du in einer Liste nach einem Namen, Datum oder Betrag, sortierst nach einer Spalte, setzt die Suche zurück, wählst deine Spalten und blätterst. Gilt für alle Listen im Backend (Rechnungen, Aufträge, Belege, Kontakte …).</p>
 
 <h4>In einer Spalte suchen</h4>
-<p>Neben dem Spaltentitel steht eine Lupe. Ein Klick öffnet ein kleines Fenster «… suchen»: Suchbegriff eingeben, Enter oder «Suchen». Die Liste zeigt dann nur noch die passenden Zeilen; der Suchbegriff steht neben dem Spaltentitel. Esc oder ein Klick daneben schliesst das Fenster ohne Suche.</p>
+<p>Klicke in der Liste auf einen Wert der Spalte, in der du suchen willst. Es öffnet sich ein kleines Fenster «… suchen»: Suchbegriff eingeben, Enter oder «Suchen». Die Liste zeigt dann nur noch die passenden Zeilen; der Suchbegriff steht neben dem Spaltentitel — ein Klick darauf öffnet die Suche wieder. Esc oder ein Klick daneben schliesst das Fenster ohne Suche.</p>
 <ul>
     <li>Suchst du in mehreren Spalten, gelten alle Bedingungen zusammen.</li>
     <li>Text: findet jede Zeile, die den Begriff enthält.</li>
     <li>Datum: «15.11.2026» (ein Tag), «11.2026» (ein Monat) oder «2026» (ein Jahr).</li>
     <li>Betrag: «1'250.50», «1250,5» oder «-30» — der Betrag muss genau stimmen.</li>
     <li>Nummer: nur Ziffern.</li>
-    <li>Kann das System den Begriff nicht lesen (z. B. «31.02.2026»), ist die Lupe rot markiert und die Suche wird ignoriert — nichts wird geraten.</li>
+    <li>Kann das System den Begriff nicht lesen (z. B. «31.02.2026»), steht er neben dem Spaltentitel rot unterstrichen und die Suche wird ignoriert — nichts wird geraten.</li>
 </ul>
-<p>Bei manchen Listen öffnet auch ein Klick auf einen Wert in der Zeile die Suche dieser Spalte.</p>
+<p>Nicht jede Spalte lässt sich durchsuchen; dort passiert beim Klick nichts. Im Fenster «Kunde wählen» übernimmt ein Klick auf den Namen den Kunden — dort sucht die Lupe beim Titel «Name».</p>
 
 <h4>Sortieren</h4>
-<p>Ein Klick auf einen Spaltentitel mit ↕ sortiert nach dieser Spalte; ein zweiter Klick dreht die Reihenfolge um. ↑ oder ↓ zeigt, wonach gerade sortiert ist.</p>
+<p>Ein Klick auf einen Spaltentitel sortiert nach dieser Spalte; ein zweiter Klick dreht die Reihenfolge um. Der Pfeil ↑ oder ↓ steht bei der Spalte, nach der gerade sortiert ist. Nicht jede Spalte lässt sich sortieren.</p>
 
 <h4>Suche und Sortierung zurücksetzen</h4>
 <p>Sobald eine Suche oder eine andere Sortierung aktiv ist, erscheint vor dem Listentitel «Zurücksetzen». Es entfernt alle Spaltensuchen und stellt die normale Sortierung wieder her. Ein gewählter Reiter (z. B. «Offen») bleibt.</p>

@@ -12,7 +12,7 @@
  *     search opens the cards with hits for its duration and stores nothing (K11). A card without
  *     rows (an empty group, a card without hits) is its head with «0», no arrow, no body (K7, K12);
  *   - the BODY is a small standard-list table: the column head (a searching column is a
- *     `<label for>` of the list's hidden magnifier — one search over all cards, K7; no sort, K8),
+ *     `<label for>` of the list's hidden search button — one search over all cards, K7; no sort, K8),
  *     then the rows — the area's partial (`$row`), handed `sortable`, `definition`, `state`;
  *   - ORDERING while `$moveUrl` is set and no search runs (K5): the table is a core.js «rows»
  *     container with `data-rows-post` — a row dragged by its grip (or Alt+↑ / Alt+↓) posts
@@ -72,7 +72,6 @@ $new       = $card['new'] ?? null;
                     <label class="be-list__col be-list__find<?= $value !== '' ? ' be-list__find--active' : '' ?><?= $state->isInvalid($fkey) ? ' be-list__find--invalid' : '' ?>" for="<?= e($definition->inputId($fkey)) ?>" title="<?= e($column->label) ?> suchen"<?= $priority ?>>
                         <span class="be-list__find-label"><?= e($column->label) ?></span>
                         <?php if ($value !== ''): ?><span class="be-list__find-value"><?= e($value) ?></span><?php endif; ?>
-                        <span class="be-list__find-icon" aria-hidden="true"><svg class="be-icon" width="12" height="12"><use href="#icon-search"/></svg></span>
                     </label>
                     <?php else: ?>
                     <span class="be-list__col<?= $column->numeric ? ' be-list__col--num' : '' ?>"<?= $priority ?>><?= e($column->label) ?></span>

@@ -7,7 +7,7 @@
  *   - the header ABOVE the cards, no card of its own (K9): «Zurücksetzen» (`partials/listReset`,
  *     only while a search is set), the title, the count — no «Spalten»;
  *   - the list's GET search form (`partials/listFind`) and ONE search pop-up per searching column
- *     (`partials/listFindPop`) — their magnifier buttons are hidden, every card's column head is a
+ *     (`partials/listFindPop`) — their buttons are hidden, every card's column head is a
  *     `<label for>` of them: one search over all cards (K7);
  *   - the grid (`.be-overview__tiles--cards`: the dashboard's rule, up to four columns by width,
  *     a card at least 22.75rem, one column on a phone; cards as high as their content, K1) of

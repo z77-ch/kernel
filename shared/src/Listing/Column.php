@@ -12,7 +12,7 @@ namespace Z77\Shared\Listing;
  *
  * Four shapes:
  *
- *   - {@see search()} — a column with a magnifier: the title sorts when it
+ *   - {@see search()} — a column that searches (a click on its cells): the title sorts when it
  *     has a sort key, the field `f_…` belongs to the list's GET form;
  *   - {@see plain()}  — a title only, sorting optional, no search;
  *   - {@see slot()}   — a cell without a title (the state icon, a checkbox,
