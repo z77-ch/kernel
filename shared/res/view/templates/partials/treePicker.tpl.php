@@ -32,6 +32,14 @@
  * A node with `pick: false` only GROUPS (a menu without an address, an area): it stands in the
  * path, opens with «›» and is found by the search, but it is not choosable — no link, no option.
  *
+ * Further field options (added 2026-12-18 for the article window's «Warengruppe» and the group
+ * window's «Übergeordnete Gruppe», which post `0` for «none» and have a `<label for>` and field
+ * errors): `$emptyValue` is the value of the «$allLabel» option; `$required` = the empty value is
+ * no choice (the server refuses it) — it stays the select's placeholder, but the popover has no
+ * «all» row and there is no «×»; `$selectId` puts the id on the select, so the form's
+ * `<label for>` and «n Fehler» reach the field (core.js sends their click to the field);
+ * `$invalid` marks the select `aria-invalid` (the field draws the error border).
+ *
  * A kernel partial, namespace `Z77\Shared`; the classes are module-backend's `_tree-picker.scss`.
  *
  * @var string $id         DOM id of the picker (unique on the page)
@@ -44,6 +52,10 @@
  * @var int|string|null $value  the chosen node's id, null = no filter / no value
  * @var callable(int|string|null): string $href  the link of a node (null = no filter) — filter only
  * @var string|null $name      the form field's name — makes the picker a FORM FIELD (no `$href`)
+ * @var string $emptyValue     field: the value of «no value» (default '')
+ * @var bool $required         field: «no value» is no choice — no «all» row, no «×» (default false)
+ * @var string|null $selectId  field: the select's id, for a `<label for>` (default none)
+ * @var bool $invalid          field: the select carries `aria-invalid="true"` (default false)
  * @var int|null $allCount     what «all» holds — optional
  * @var array<string, string> $labels  optional overrides of the popover's texts (see $text below)
  */
@@ -52,6 +64,10 @@ if (!isset($id, $nodes) || ($name === null && (!isset($href) || $nodes === [])))
 $label    = $label ?? 'Auswahl';
 $allLabel = $allLabel ?? 'Alle';
 $value    = $value ?? null;
+$emptyValue = (string) ($emptyValue ?? '');
+$required   = (bool) ($required ?? false);
+$selectId   = isset($selectId) && $selectId !== '' ? (string) $selectId : null;
+$invalid    = (bool) ($invalid ?? false);
 $text     = array_merge([
     'search' => 'Suchen …',
     'top'    => 'Alle',
@@ -90,7 +106,7 @@ $island = [
     'value' => $current !== null ? $byId[$current]['id'] : null,
     'all'   => $name === null
         ? ['label' => $allLabel, 'href' => $href(null), 'count' => $allCount ?? null]
-        : ['label' => $allLabel],
+        : array_filter(['label' => $allLabel, 'value' => $emptyValue !== '' ? $emptyValue : null, 'pick' => $required ? false : null], static fn($v) => $v !== null),
     'nodes' => array_map(static fn(array $n): array => array_filter([
         'id'     => $n['id'],
         'parent' => $n['parent'],
@@ -116,9 +132,11 @@ $valueHtml = static function () use ($current, $allLabel, $up, $path): string {
         </summary>
         <div class="be-tree-picker__panel be-tree-picker__fallback" aria-label="<?= e($label) ?>" data-tree-picker-fallback></div>
     </details>
+    <?php if (!$required): ?>
     <button type="button" class="be-tree-picker__clear" data-tree-picker-clear title="<?= e($text['clear']) ?>" aria-label="<?= e($label . ': ' . $text['clear']) ?>" hidden>×</button>
-    <select class="be-tree-picker__select" name="<?= e($name) ?>" aria-label="<?= e($label) ?>" data-tree-picker-select>
-        <option value=""<?= $current === null ? ' selected' : '' ?>><?= e($allLabel) ?></option>
+    <?php endif; ?>
+    <select class="be-tree-picker__select" name="<?= e($name) ?>"<?= $selectId !== null ? ' id="' . e($selectId) . '"' : '' ?> aria-label="<?= e($label) ?>"<?= $invalid ? ' aria-invalid="true"' : '' ?> data-tree-picker-select>
+        <option value="<?= e($emptyValue) ?>"<?= $current === null ? ' selected' : '' ?>><?= e($allLabel) ?></option>
         <?php foreach ($nodes as $node): if (!$canPick($node)) { continue; } $key = (string) $node['id']; ?>
         <option value="<?= e($key) ?>"<?= $key === $current ? ' selected' : '' ?>><?= e(implode(' › ', $chain($key))) ?><?= ($node['note'] ?? '') !== '' ? ' (' . e($node['note']) . ')' : '' ?></option>
         <?php endforeach; ?>

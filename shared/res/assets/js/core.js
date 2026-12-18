@@ -3662,7 +3662,7 @@ _Z77.core.priceMode = (function () {
  *   [data-tree-picker-fallback]        inside the <details>: the list of links the script replaces
  *   script[type="application/json"][data-tree-picker-data]   the data island (never HTML):
  *       { value: id|null,
- *         all:   { label, href, count? },
+ *         all:   { label, href, count? }   (a field: { label, value?, pick? }),
  *         nodes: [{ id, parent: id|null, name, count?, note?, href }]   — in tree order,
  *         text:  { search, top, allIn: "…%s…", open, hits: "%d …", max: "%d …", none, level: "%d …", foot } }
  * The root gets [data-tree-picker-on] once enhanced. The popover opens at the level of the
@@ -3683,6 +3683,10 @@ _Z77.core.priceMode = (function () {
  * <details> (rendered `hidden`); a row is a BUTTON that writes its id into the select (the «all»
  * row: ''), fires `change` on it, shows the chosen path in the field and closes. The form posts
  * the select; the server validates the id. The island then has no `href`s.
+ * A field's «all» may carry `value` (the select's empty value, e.g. '0'; default '') and
+ * `pick: false` (a required field: the empty value is no choice — no «all» row; the server
+ * renders no ×). A <label for> of the hidden select (the form's label, «n Fehler») focuses the
+ * field instead (2026-12-18, the article's «Warengruppe», the group's «Übergeordnete Gruppe»).
  * Rows are built with createElement / textContent only.
  */
 _Z77.core.treePicker = (function () {
@@ -3762,6 +3766,7 @@ _Z77.core.treePicker = (function () {
         var text = data.text || {};
         var select = root.hasAttribute('data-tree-picker-field') ? root.querySelector('select[data-tree-picker-select]') : null;
         var clear = select ? root.querySelector('[data-tree-picker-clear]') : null;
+        var none = data.all.value === undefined || data.all.value === null ? '' : String(data.all.value);
         if (root.hasAttribute('data-tree-picker-field') && !select) return;
         var inRegion = !!root.closest('[data-fetch-region]');
         var idx = index(data.nodes);
@@ -3795,11 +3800,14 @@ _Z77.core.treePicker = (function () {
             select.hidden = true;
             details.hidden = false;
             if (clear) clear.addEventListener('click', function () { choose(null); });
+            Array.prototype.forEach.call(select.labels || [], function (label) {
+                label.addEventListener('click', function (e) { e.preventDefault(); if (summary) summary.focus(); });
+            });
             show();
         }
 
         function hasKids(node) { return !!(node && idx.kids[_key(node.id)]); }
-        function canPick(node) { return !node || node.pick !== false; }
+        function canPick(node) { return node ? node.pick !== false : data.all.pick !== false; }
 
         /* Field: the chosen node's path in the field — shortened as the server does («A › … › Z»). */
         function show() {
@@ -3821,9 +3829,9 @@ _Z77.core.treePicker = (function () {
 
         /* Field: a choice writes the id into the select — an id without an option stays unchosen. */
         function choose(node) {
-            select.value = node ? _key(node.id) : '';
-            if (node && select.value !== _key(node.id)) select.value = '';
-            chosen = select.value !== '' ? node : null;
+            select.value = node ? _key(node.id) : none;
+            if (node && select.value !== _key(node.id)) select.value = none;
+            chosen = select.value !== none ? node : null;
             show();
             select.dispatchEvent(new Event('change', { bubbles: true }));
             close();
