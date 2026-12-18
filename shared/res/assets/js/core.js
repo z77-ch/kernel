@@ -3675,6 +3675,14 @@ _Z77.core.priceMode = (function () {
  * Inside a fetch region (the article picker's window, 2026-10-19) the links carry
  * `data-fetch-region-link`: a choice reloads only that region (Enter clicks the link, so it
  * takes the same way).
+ * A node with `pick: false` only groups: its row has no link (a muted name), «›» opens it, the
+ * level it heads has no «Alle in …» row; Enter on it opens it.
+ * FORM FIELD ([data-tree-picker-field], the «Verweis» of a navigation entry, 2026-12-18): the
+ * root also holds select[data-tree-picker-select] (the value; without the script the whole
+ * control) and button[data-tree-picker-clear] (×). The script hides the select and shows the
+ * <details> (rendered `hidden`); a row is a BUTTON that writes its id into the select (the «all»
+ * row: ''), fires `change` on it, shows the chosen path in the field and closes. The form posts
+ * the select; the server validates the id. The island then has no `href`s.
  * Rows are built with createElement / textContent only.
  */
 _Z77.core.treePicker = (function () {
@@ -3752,6 +3760,9 @@ _Z77.core.treePicker = (function () {
         if (!data || !Array.isArray(data.nodes) || !data.all) return;
 
         var text = data.text || {};
+        var select = root.hasAttribute('data-tree-picker-field') ? root.querySelector('select[data-tree-picker-select]') : null;
+        var clear = select ? root.querySelector('[data-tree-picker-clear]') : null;
+        if (root.hasAttribute('data-tree-picker-field') && !select) return;
         var inRegion = !!root.closest('[data-fetch-region]');
         var idx = index(data.nodes);
         var chosen = idx.byId[_key(data.value)] || null;
@@ -3780,8 +3791,43 @@ _Z77.core.treePicker = (function () {
         pop.appendChild(foot);
         fallback.replaceWith(pop);
         root.setAttribute('data-tree-picker-on', '');
+        if (select) {
+            select.hidden = true;
+            details.hidden = false;
+            if (clear) clear.addEventListener('click', function () { choose(null); });
+            show();
+        }
 
         function hasKids(node) { return !!(node && idx.kids[_key(node.id)]); }
+        function canPick(node) { return !node || node.pick !== false; }
+
+        /* Field: the chosen node's path in the field — shortened as the server does («A › … › Z»). */
+        function show() {
+            var value = summary && summary.querySelector('.be-tree-picker__value');
+            var names = chosen ? idx.path[_key(chosen.id)].map(function (n) { return String(n.name); }) : [];
+            if (!value) return;
+            value.replaceChildren();
+            if (!names.length) {
+                value.textContent = data.all.label;
+                summary.removeAttribute('title');
+            } else {
+                var up = names.length > 2 ? names[0] + ' › … › ' : names.length === 2 ? names[0] + ' › ' : '';
+                if (up) value.appendChild(_el('span', 'be-tree-picker__up', up));
+                value.appendChild(document.createTextNode(names[names.length - 1]));
+                summary.title = names.join(' › ');
+            }
+            if (clear) clear.hidden = !chosen;
+        }
+
+        /* Field: a choice writes the id into the select — an id without an option stays unchosen. */
+        function choose(node) {
+            select.value = node ? _key(node.id) : '';
+            if (node && select.value !== _key(node.id)) select.value = '';
+            chosen = select.value !== '' ? node : null;
+            show();
+            select.dispatchEvent(new Event('change', { bubbles: true }));
+            close();
+        }
 
         function level(key) {
             browse = key;
@@ -3813,12 +3859,19 @@ _Z77.core.treePicker = (function () {
         function row(item, i, query) {
             var node = item.node;
             var line = _el('div', 'be-tree-picker__row');
-            var pick = _el('a', 'be-tree-picker__pick');
+            var pick = _el(!canPick(node) ? 'span' : select ? 'button' : 'a', 'be-tree-picker__pick');
             var into = _el('button', 'be-tree-picker__in', '›');
             var count = node ? node.count : data.all.count;
             if (i === active) line.setAttribute('data-active', '');
-            pick.href = node ? node.href : data.all.href;
-            if (inRegion) pick.setAttribute('data-fetch-region-link', '');
+            if (!canPick(node)) {
+                pick.setAttribute('aria-disabled', 'true');
+            } else if (select) {
+                pick.type = 'button';
+                pick.addEventListener('click', function () { choose(node); });
+            } else {
+                pick.href = node ? node.href : data.all.href;
+                if (inRegion) pick.setAttribute('data-fetch-region-link', '');
+            }
             if (node === chosen) pick.setAttribute('aria-current', 'true');
             if (!node) pick.appendChild(_el('span', 'be-tree-picker__name', data.all.label));
             else if (item.own) pick.appendChild(_el('span', 'be-tree-picker__name', _fmt(text.allIn, node.name)));
@@ -3851,13 +3904,14 @@ _Z77.core.treePicker = (function () {
                 var here = browse !== '' ? idx.byId[browse] || null : null;
                 var chain = here ? idx.path[browse] : [];
                 var kids = idx.kids[here ? browse : ''] || [];
-                if (!chain.length) trail.appendChild(_el('span', 'be-tree-picker__here', data.all.label));
+                // the top's name: a filter's «all»; a field's «all» is its empty value, so `top`
+                if (!chain.length) trail.appendChild(_el('span', 'be-tree-picker__here', select ? text.top || data.all.label : data.all.label));
                 else trail.appendChild(step(text.top || data.all.label, ''));
                 chain.forEach(function (n, i) {
                     trail.appendChild(_el('span', 'be-tree-picker__sep', '›'));
                     trail.appendChild(i === chain.length - 1 ? _el('span', 'be-tree-picker__here', n.name) : step(n.name, _key(n.id)));
                 });
-                items = [{ node: here, own: !!here }].concat(kids.map(function (n) { return { node: n, own: false }; }));
+                items = (canPick(here) ? [{ node: here, own: !!here }] : []).concat(kids.map(function (n) { return { node: n, own: false }; }));
                 info.textContent = _fmt(text.level, kids.length);
             }
             active = Math.max(0, Math.min(active, items.length - 1));
@@ -3891,8 +3945,9 @@ _Z77.core.treePicker = (function () {
                 render();
             } else if (e.key === 'Enter') {
                 e.preventDefault();
-                var link = list.children[active] && list.children[active].querySelector('a');
-                if (link) link.click();   // the link's own way: a page load, or the region's reload
+                var pick = list.children[active] && list.children[active].querySelector('a, button.be-tree-picker__pick');
+                if (pick) pick.click();   // a link's own way (a page load, the region's reload); a field's choice
+                else if (item && !item.own && hasKids(item.node)) level(_key(item.node.id));   // a node that only groups opens
             } else if (e.key === 'ArrowRight' && !query && item && !item.own && hasKids(item.node)) {
                 e.preventDefault();
                 level(_key(item.node.id));

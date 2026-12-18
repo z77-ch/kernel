@@ -19,20 +19,36 @@
  * reads the JSON data island `script[data-tree-picker-data]` (never HTML strings) and replaces
  * the list by a popover with a search over all levels and ONE level at a time.
  *
+ * FORM FIELD (opt-in, `$name` given; first user: «Verweis» of a navigation entry, owner
+ * 2026-12-18): the same field and popover, but a choice SETS a value instead of following a link.
+ * The value lives in a plain `<select name="$name">` — every choosable node as an option (its
+ * full path), «$allLabel» as the empty value — which is the whole control without JavaScript.
+ * core.js hides that select, shows the field (rendered `hidden`) and writes the chosen id into
+ * the select (a `change` event follows, so a script that listens to the select keeps working);
+ * the form posts the select as before and the server validates the id as before (Rule 7). The
+ * visible label belongs to the form (its `<label>` or section) — `$label` names the select and
+ * the popover for a screen reader only.
+ *
+ * A node with `pick: false` only GROUPS (a menu without an address, an area): it stands in the
+ * path, opens with «›» and is found by the search, but it is not choosable — no link, no option.
+ *
  * A kernel partial, namespace `Z77\Shared`; the classes are module-backend's `_tree-picker.scss`.
  *
  * @var string $id         DOM id of the picker (unique on the page)
  * @var string $label      the field's label, e.g. «Warengruppe»
- * @var string $allLabel   the entry for «no filter», e.g. «Alle Warengruppen»
- * @var list<array{id: int|string, parent: int|string|null, name: string, count?: int, note?: string}> $nodes
+ * @var string $allLabel   the entry for «no filter», e.g. «Alle Warengruppen» (field: «no value»)
+ * @var list<array{id: int|string, parent: int|string|null, name: string, count?: int, note?: string, pick?: bool}> $nodes
  *                         every node in TREE ORDER (a parent before its children); `count` = what
- *                         the node holds incl. its sub-nodes; `note` = a muted suffix («inaktiv»)
- * @var int|string|null $value  the chosen node's id, null = no filter
- * @var callable(int|string|null): string $href  the link of a node (null = no filter)
+ *                         the node holds incl. its sub-nodes; `note` = a muted suffix («inaktiv»);
+ *                         `pick` = false for a node that only groups (default true)
+ * @var int|string|null $value  the chosen node's id, null = no filter / no value
+ * @var callable(int|string|null): string $href  the link of a node (null = no filter) — filter only
+ * @var string|null $name      the form field's name — makes the picker a FORM FIELD (no `$href`)
  * @var int|null $allCount     what «all» holds — optional
  * @var array<string, string> $labels  optional overrides of the popover's texts (see $text below)
  */
-if (!isset($id, $nodes, $href) || $nodes === []) { return; }
+$name  = isset($name) && $name !== '' ? (string) $name : null;
+if (!isset($id, $nodes) || ($name === null && (!isset($href) || $nodes === []))) { return; }
 $label    = $label ?? 'Auswahl';
 $allLabel = $allLabel ?? 'Alle';
 $value    = $value ?? null;
@@ -61,7 +77,8 @@ $chain = static function (string $key) use ($byId): array {
     }
     return $names;
 };
-$current = $value !== null && isset($byId[(string) $value]) ? (string) $value : null;
+$canPick = static fn(array $node): bool => ($node['pick'] ?? true) !== false;
+$current = $value !== null && isset($byId[(string) $value]) && $canPick($byId[(string) $value]) ? (string) $value : null;
 $path    = $current !== null ? $chain($current) : [];
 $up      = match (true) {
     count($path) > 2  => $path[0] . ' › … › ',
@@ -71,28 +88,56 @@ $up      = match (true) {
 
 $island = [
     'value' => $current !== null ? $byId[$current]['id'] : null,
-    'all'   => ['label' => $allLabel, 'href' => $href(null), 'count' => $allCount ?? null],
+    'all'   => $name === null
+        ? ['label' => $allLabel, 'href' => $href(null), 'count' => $allCount ?? null]
+        : ['label' => $allLabel],
     'nodes' => array_map(static fn(array $n): array => array_filter([
         'id'     => $n['id'],
         'parent' => $n['parent'],
         'name'   => (string) $n['name'],
         'count'  => isset($n['count']) ? (int) $n['count'] : null,
         'note'   => (string) ($n['note'] ?? ''),
-        'href'   => $href($n['id']),
+        'href'   => $name === null && $canPick($n) ? $href($n['id']) : null,
+        'pick'   => $canPick($n) ? null : false,
     ], static fn($v, $k) => $k === 'parent' || ($v !== null && $v !== ''), ARRAY_FILTER_USE_BOTH), $nodes),
     'text'  => $text,
 ];
+$valueHtml = static function () use ($current, $allLabel, $up, $path): string {
+    if ($current === null) { return e($allLabel); }
+    return ($up !== '' ? '<span class="be-tree-picker__up">' . e($up) . '</span>' : '') . e(end($path));
+};
 ?>
+<?php if ($name !== null): ?>
+<div class="be-tree-picker be-tree-picker--field" id="<?= e($id) ?>" data-tree-picker data-tree-picker-field>
+    <details class="be-tree-picker__details" hidden>
+        <summary class="be-tree-picker__field"<?= $path !== [] ? ' title="' . e(implode(' › ', $path)) . '"' : '' ?>>
+            <span class="be-tree-picker__value"><?= raw($valueHtml()) ?></span>
+            <span class="be-tree-picker__caret" aria-hidden="true">▼</span>
+        </summary>
+        <div class="be-tree-picker__panel be-tree-picker__fallback" aria-label="<?= e($label) ?>" data-tree-picker-fallback></div>
+    </details>
+    <button type="button" class="be-tree-picker__clear" data-tree-picker-clear title="<?= e($text['clear']) ?>" aria-label="<?= e($label . ': ' . $text['clear']) ?>" hidden>×</button>
+    <select class="be-tree-picker__select" name="<?= e($name) ?>" aria-label="<?= e($label) ?>" data-tree-picker-select>
+        <option value=""<?= $current === null ? ' selected' : '' ?>><?= e($allLabel) ?></option>
+        <?php foreach ($nodes as $node): if (!$canPick($node)) { continue; } $key = (string) $node['id']; ?>
+        <option value="<?= e($key) ?>"<?= $key === $current ? ' selected' : '' ?>><?= e(implode(' › ', $chain($key))) ?><?= ($node['note'] ?? '') !== '' ? ' (' . e($node['note']) . ')' : '' ?></option>
+        <?php endforeach; ?>
+    </select>
+    <script type="application/json" data-tree-picker-data><?= json_encode($island, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?></script>
+</div>
+<?php return; endif; ?>
 <div class="be-tree-picker" id="<?= e($id) ?>" data-tree-picker>
     <details class="be-tree-picker__details">
         <summary class="be-tree-picker__field"<?= $path !== [] ? ' title="' . e(implode(' › ', $path)) . '"' : '' ?>>
             <span class="be-tree-picker__label"><?= e($label) ?></span>
-            <span class="be-tree-picker__value"><?php if ($current === null): ?><?= e($allLabel) ?><?php else: ?><?php if ($up !== ''): ?><span class="be-tree-picker__up"><?= e($up) ?></span><?php endif; ?><?= e(end($path)) ?><?php endif; ?></span>
+            <span class="be-tree-picker__value"><?= raw($valueHtml()) ?></span>
             <span class="be-tree-picker__caret" aria-hidden="true">▼</span>
         </summary>
         <nav class="be-tree-picker__panel be-tree-picker__fallback" aria-label="<?= e($label) ?>" data-tree-picker-fallback>
             <a class="be-tree-picker__link" href="<?= e($href(null)) ?>" data-fetch-region-link<?= $current === null ? ' aria-current="true"' : '' ?>><?= e($allLabel) ?></a>
-            <?php foreach ($nodes as $node): $key = (string) $node['id']; $depth = count($chain($key)) - 1; ?>
+            <?php foreach ($nodes as $node): $key = (string) $node['id']; $depth = count($chain($key)) - 1; if (!$canPick($node)): ?>
+            <span class="be-tree-picker__link" aria-disabled="true" style="--be-tree-picker-depth: <?= $depth ?>" title="<?= e(implode(' › ', $chain($key))) ?>"><?= e((string) $node['name']) ?></span>
+            <?php continue; endif; ?>
             <a class="be-tree-picker__link" href="<?= e($href($node['id'])) ?>" data-fetch-region-link style="--be-tree-picker-depth: <?= $depth ?>"<?= $key === $current ? ' aria-current="true"' : '' ?> title="<?= e(implode(' › ', $chain($key))) ?>"><?= e((string) $node['name']) ?><?php if (($node['note'] ?? '') !== ''): ?> <span class="be-tree-picker__note">(<?= e($node['note']) ?>)</span><?php endif; ?><?php if (isset($node['count'])): ?> <span class="be-tree-picker__count"><?= (int) $node['count'] ?></span><?php endif; ?></a>
             <?php endforeach; ?>
         </nav>
