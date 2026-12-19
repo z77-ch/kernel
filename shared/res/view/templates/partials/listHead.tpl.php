@@ -34,13 +34,10 @@
  * @var bool $sortable               false = no title sorts — a HIERARCHY keeps its tree order and only
  *                                   searches (backend-screen.md §4, «hierarchies search like a list»,
  *                                   owner 2026-12-09); optional, default true
- * @var list<string> $shownFinds     search keys whose head SHOWS the magnifier — only for a column whose
- *                                   cells cannot open its search (the customer picker's «Name»); optional
  */
 $keep     = $keep ?? [];
 $checkAll = $checkAll ?? [];
 $sortable = $sortable ?? true;
-$shownFinds = $shownFinds ?? [];
 $links    = static fn(string $query): string => $action . '?' . ltrim(http_build_query($keep) . '&' . $query, '&');
 ?>
 <div class="be-list__head">
@@ -52,7 +49,7 @@ $links    = static fn(string $query): string => $action . '?' . ltrim(http_build
     <span class="be-list__col" aria-label="<?= e((string) $column->ariaLabel) ?>"<?= $priority ?>></span>
     <?php elseif ($column->isSearchable()): ?>
     <?php $key = (string) $column->key; $id = $definition->inputId($key); ?>
-    <span class="be-list__col be-list__find<?= $column->numeric ? ' be-list__col--num' : '' ?><?= $state->value($key) !== '' ? ' be-list__find--active' : '' ?><?= $state->isInvalid($key) ? ' be-list__find--invalid' : '' ?><?= in_array($key, $shownFinds, true) ? ' be-list__find--shown' : '' ?>"<?= $priority ?>>
+    <span class="be-list__col be-list__find<?= $column->numeric ? ' be-list__col--num' : '' ?><?= $state->value($key) !== '' ? ' be-list__find--active' : '' ?><?= $state->isInvalid($key) ? ' be-list__find--invalid' : '' ?>"<?= $priority ?>>
         <?php if ($sortable && $column->isSortable()): ?>
         <a class="be-list__sort" data-fetch-region-link href="<?= e($links($state->sortQuery((string) $column->sort))) ?>"<?= ($d = $state->sortDirection((string) $column->sort)) !== null ? ' data-sort="' . $d . '"' : ' data-sort' ?>><?= e($column->label) ?></a>
         <?php else: ?>

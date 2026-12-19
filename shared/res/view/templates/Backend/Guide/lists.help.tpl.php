@@ -19,7 +19,8 @@
     <li>Nummer: nur Ziffern.</li>
     <li>Kann das System den Begriff nicht lesen (z. B. «31.02.2026»), steht er neben dem Spaltentitel rot unterstrichen und die Suche wird ignoriert — nichts wird geraten.</li>
 </ul>
-<p>Nicht jede Spalte lässt sich durchsuchen; dort passiert beim Klick nichts. Im Fenster «Kunde wählen» übernimmt ein Klick auf den Namen den Kunden — dort sucht die Lupe beim Titel «Name».</p>
+<p>Nicht jede Spalte lässt sich durchsuchen; dort passiert beim Klick nichts.</p>
+<p>Das gilt auch in den Fenstern zum Auswählen («Kunde wählen», «Artikel wählen»): Ein Klick in die Liste sucht. Übernommen wird eine Zeile nur mit dem Häkchen <strong>Übernehmen</strong> ganz links.</p>
 
 <h4>Sortieren</h4>
 <p>Ein Klick auf einen Spaltentitel sortiert nach dieser Spalte; ein zweiter Klick dreht die Reihenfolge um. Der Pfeil ↑ oder ↓ steht bei der Spalte, nach der gerade sortiert ist. Nicht jede Spalte lässt sich sortieren.</p>

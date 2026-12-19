@@ -9,8 +9,10 @@
  * @var \Z77\Shared\Listing\ListState $state
  * @var string $action                the list URL
  * @var array<string, string> $keep   more query keys the link carries — optional
+ * @var bool $changed                 there is something to undo — optional, default the state's own answer; a
+ *                                    selection window counts its quick search too (`ListPicker::isChanged()`)
  */
-if (!$state->isChanged()) {
+if (!($changed ?? $state->isChanged())) {
     return;
 }
 $keep = $keep ?? [];

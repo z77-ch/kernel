@@ -1531,7 +1531,7 @@ _Z77.core.region = (function () {
  *                               CLICK (first user: the article picker gets the order's date and
  *                               price mode, 2026-10-19 — like «fill»'s `data-fill-with`)
  *   [autofocus]                 inside the content: takes the focus when the window opens or
- *                               loads (else the window itself)
+ *                               loads (else the window itself); one inside a [popover] is left out
  *   In the controller's answer, on the content's root element:
  *   [data-window="<mask>"]              the mask (form) this window is
  *   [data-window-entity="<type>:<id>"]  the record it shows
@@ -1879,7 +1879,7 @@ _Z77.core.windows = (function () {
             if (html === null || !win.isConnected || win._z77Load !== ticket) return;
             fill(win, html, target);
             front(win);
-            var auto = win.querySelector('[autofocus]');
+            var auto = _autofocus(win);
             if (auto) auto.focus();
         }, function () {
             if (win.isConnected && win._z77Load === ticket) _Z77.core.message.show('error', _Z77.core.i18n.t('js.connectionError', 'Verbindungsfehler'));
@@ -1924,10 +1924,22 @@ _Z77.core.windows = (function () {
         else form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     }
 
-    /* The content's [autofocus] field (a picker's search), else the window itself. */
+    /* The content's [autofocus] field — not one inside a closed popover (a list's column search
+     * carries its own, for the moment it opens): focusing that one does nothing. */
+    function _autofocus(win) {
+        return Array.prototype.filter.call(win.querySelectorAll('[autofocus]'), function (el) { return !el.closest('[popover]'); })[0] || null;
+    }
+
+    /* The content's [autofocus] field (a picker's quick search), else the window itself. */
     function _focusIn(win) {
-        var auto = win.querySelector('[autofocus]');
+        var auto = _autofocus(win);
         (auto && typeof auto.focus === 'function' ? auto : win).focus();
+    }
+
+    /* An open native popover (a list's column search, «Spalten»)? Esc and the click outside belong
+     * to IT — the browser closes it — and not to the window under it. */
+    function _popoverOpen() {
+        try { return document.querySelector(':popover-open') !== null; } catch (e) { return false; }   // a browser without popovers
     }
 
     /* The trigger's URL with its [data-window-with] fields as they stand now. */
@@ -1987,11 +1999,17 @@ _Z77.core.windows = (function () {
     }
 
     function bind() {
+        // The browser closes an open popover BEFORE the click arrives: what was open is read at the press.
+        var popoverAtPress = false;
+        document.addEventListener('pointerdown', function () { popoverAtPress = _popoverOpen(); }, true);
         document.addEventListener('click', function (e) {
+            var closedPopover = popoverAtPress;
+            popoverAtPress = false;
             if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-            // A chooser closes on a click outside it — not on one into the message channels, and
-            // not on a target a re-render just removed (it is no longer anywhere).
-            if (e.target.isConnected && !e.target.closest('#messages, #flash-messages, [data-z77-help]')) {
+            // A chooser closes on a click outside it — not on one that closed a popover, not on one
+            // into the message channels, and not on a target a re-render just removed (it is no
+            // longer anywhere).
+            if (!closedPopover && e.target.isConnected && !e.target.closest('#messages, #flash-messages, [data-z77-help]')) {
                 all().forEach(function (w) {
                     if (!w.contains(e.target) && w.querySelector('[data-window-dismiss]')) close(w);
                 });
@@ -2074,7 +2092,7 @@ _Z77.core.windows = (function () {
         });
         document.addEventListener('keydown', function (e) {
             // A control that used Esc itself (an open tree picker closes its popover) keeps the window.
-            if (e.key !== 'Escape' || e.defaultPrevented || !all().length) return;
+            if (e.key !== 'Escape' || e.defaultPrevented || !all().length || _popoverOpen()) return;
             // Esc belongs to the topmost: the windows over the open modal dialog (WIN-002), else
             // those of the page. A dialog without a window of its own, or any other open dialog
             // over the page's windows, handles its Esc itself.
@@ -4168,7 +4186,8 @@ _Z77.core.treePicker = (function () {
  *                               not show the typed text yet, and waits while it loads
  *   [data-pick-item]            a submit button per entry (the choice); the active one carries
  *                               [data-pick-active] — the server marks the first
- * The focus stays in the search field; a click on an item picks it as well.
+ * The focus stays in the search field; a click on an item picks it as well. A click anywhere else in
+ * the list opens the search of its column (the standard list, listing.md «The picker»).
  */
 _Z77.core.pickList = (function () {
     var DELAY_MS = 250;

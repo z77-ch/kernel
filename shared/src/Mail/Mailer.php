@@ -65,6 +65,12 @@ final class Mailer
         return $this->transport !== null;
     }
 
+    /** Transport `file`: {@see send()} writes the mail to disk, nothing leaves the machine — a screen must not say «gesendet». */
+    public function writesToDisk(): bool
+    {
+        return $this->transport instanceof FileTransport;
+    }
+
     /**
      * @throws \RuntimeException when mail is not configured, the message is invalid, or
      *                           the transport fails
