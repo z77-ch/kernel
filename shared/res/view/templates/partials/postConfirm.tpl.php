@@ -40,6 +40,7 @@
  * @var string $hint         the rule under the summary (all or nothing)
  * @var string $submit       the post button (default «Jetzt buchen»)
  * @var string $back         the page's way back («Zum Journal»)
+ * @var string $backLabel    its words (default «Zum Journal»)
  */
 $window      = !empty($window);
 $title       = (string) ($title ?? 'Journal verbuchen');
@@ -70,7 +71,7 @@ $filterId    = (string) ($filter['id'] ?? 'post-confirm-' . ($filter['name'] ?? 
         <?= $this->partial('partials/modalActions', [
             'submit'     => $shape === 'summary' ? (string) ($submit ?? 'Jetzt buchen') : '',
             'kind'       => 'confirm',
-            'cancel'     => $window ? '' : 'Zum Journal',
+            'cancel'     => $window ? '' : (string) ($backLabel ?? 'Zum Journal'),
             'cancelHref' => $window ? '' : (string) ($back ?? ''),
         ], 'Z77\\Shared') ?>
         <?php if (!$window): ?>

@@ -28,8 +28,10 @@
  *                                 [data-rows-post] — a box that saves its order itself (see «rows»)
  *   textarea[data-autosize]       grows with its text; ="title" shows the first line as a title (see «autosize»)
  *   [data-sum]                    a live total of the lines inside it, display only (see «line sums»)
+ *   [data-balance]                a balance after a typed change, display only (see «balance»)
  *   select[data-rate-schedule-ref] its options' rates follow a date field of the form (see «dated rates»)
  *   [data-price-mode]             its rows convert their prices when the price mode changes (see «price mode»)
+ *   [data-row-hints="<url>"]      the server's hint per row, asked again while the rows are edited (see «row hints»)
  *   [data-tree-picker]            a tree filter as a field: <details> + the JSON island
  *                                 script[data-tree-picker-data] → search + one level at a time (see «tree picker»)
  *   [data-pick-list]              a searching choice list: [data-pick-search] types, ↑/↓ move over
@@ -1331,6 +1333,11 @@ _Z77.core.fetch = (function () {
  *                                   and saves nothing — the fields may belong to a save form
  *                                   elsewhere (`form=`), whose save decides (Rule 7). First user:
  *                                   the newsletter's tab «Empfänger» (F-22, owner 2026-12-05).
+ *   [data-fetch-region-field="<name>"] on a named field OUTSIDE that following region: it counts as
+ *                                   one of its fields — always after the pause — but is not
+ *                                   replaced with it, so typing it is never interrupted (a date
+ *                                   field loses its part under the cursor with a swap). First user:
+ *                                   «Zählzeitpunkt» of «Inventur eröffnen» (2026-12-19).
  *   [data-fetch-region-keep="<key>"] on the region: a `refresh-region` carries the values of its
  *                                   checked input[data-fetch-region-keep-value] under <key>,
  *                                   comma-joined — what was open stays open (the chart's groups,
@@ -1428,7 +1435,10 @@ _Z77.core.region = (function () {
         if (!el || !el.name || el.disabled || typeof el.closest !== 'function') return null;
         if (/^(submit|button|reset|file)$/.test(el.type)) return null;
         if (el.form && el.form.hasAttribute('data-fetch-region-form')) return null;   // the list's own search
-        var region = el.closest('[data-fetch-region]');
+        var outside = el.getAttribute('data-fetch-region-field');
+        var region = outside
+            ? (_Z77.core.windows.of(el) || document).querySelector('[data-fetch-region="' + CSS.escape(outside) + '"]')
+            : el.closest('[data-fetch-region]');
         return region && region.hasAttribute('data-fetch-region-follow') ? region : null;
     }
 
@@ -1439,7 +1449,8 @@ _Z77.core.region = (function () {
         var name = region.getAttribute('data-fetch-region');
         var scope = _Z77.core.windows.of(region) || document;
         var url = new URL(region.getAttribute('data-fetch-region-src') || window.location.href, window.location.href);
-        region.querySelectorAll('[name]').forEach(function (f) {
+        var fields = Array.from(region.querySelectorAll('[name]')).concat(Array.from(scope.querySelectorAll('[name][data-fetch-region-field]')));
+        fields.forEach(function (f) {
             if (_followRegion(f) !== region) return;
             if ((f.type === 'checkbox' || f.type === 'radio') && !f.checked) return;
             if (f.tagName === 'SELECT' && f.multiple) {
@@ -1458,17 +1469,24 @@ _Z77.core.region = (function () {
         });
     }
 
+    function _followSoon(region) {
+        clearTimeout(_followTimer);
+        _followTimer = setTimeout(function () { _follow(region); }, FOLLOW_MS);
+    }
+
     function bind() {
         document.addEventListener('change', function (e) {
             var region = _followRegion(e.target);
-            if (region) _follow(region);
+            if (!region) return;
+            // A date field fires `change` with every part typed — outside the region it waits for the pause.
+            if (e.target.hasAttribute('data-fetch-region-field')) _followSoon(region);
+            else _follow(region);
         });
         document.addEventListener('input', function (e) {
             var el = e.target;
             var region = _followRegion(el);
             if (!region || el.tagName === 'SELECT' || el.type === 'checkbox' || el.type === 'radio') return;
-            clearTimeout(_followTimer);
-            _followTimer = setTimeout(function () { _follow(region); }, FOLLOW_MS);
+            _followSoon(region);
         });
         document.addEventListener('click', function (e) {
             var link = e.target.closest('a[data-fetch-region-link]');
@@ -3359,6 +3377,57 @@ _Z77.core.autosize = (function () {
     return { bind: bind, init: init };
 })();
 
+/* ── balance ────────────────────────────────────────────────────────────────
+ * What a typed change makes of a balance, while it is typed (first user: «Neu» in the window
+ * «Lagerbewegung», 2026-12-19). DISPLAY ONLY: the server computes and books (Rule 7); without the
+ * script the result shows after the next answer.
+ *
+ * Contract:
+ *   [data-balance="1|-1"]         the scope (a line row) and which way its change counts
+ *     [data-balance-base]         the balance now (an <output>); empty = no result
+ *     [data-balance-change]       the typed change; no number = no result
+ *     [data-balance-result]       an <output>: base + direction × change
+ *       data-balance-negative="<class>"  worn while the result is below zero
+ * Numbers read Swiss style («1'234.5», a comma as the point, «−» or «-») with at most three places,
+ * computed in whole thousandths; printed with «'», «−» and no trailing zeros.
+ */
+_Z77.core.balance = (function () {
+    function _parse(value) {
+        var v = String(value || '').replace(/['’\s]/g, '').replace('−', '-').replace(',', '.');
+        var m = /^([+-]?)(\d{0,12})(?:\.(\d{0,3}))?$/.exec(v);
+        if (!m || (!m[2] && !m[3])) return null;
+        var n = Number(m[2] || 0) * 1000 + Number(((m[3] || '') + '000').slice(0, 3));
+        return m[1] === '-' ? -n : n;
+    }
+
+    function _format(n) {
+        var abs = Math.abs(n), rest = String(abs % 1000);
+        while (rest.length < 3) rest = '0' + rest;
+        rest = rest.replace(/0+$/, '');
+        return (n < 0 ? '−' : '') + String(Math.floor(abs / 1000)).replace(/\B(?=(\d{3})+(?!\d))/g, "'") + (rest ? '.' + rest : '');
+    }
+
+    function update(scope) {
+        var base = scope.querySelector('[data-balance-base]'), change = scope.querySelector('[data-balance-change]');
+        var out = scope.querySelector('[data-balance-result]');
+        if (!base || !change || !out) return;
+        var b = _parse(base.value), c = _parse(change.value);
+        var result = b === null || c === null ? null : b + (scope.getAttribute('data-balance') === '-1' ? -c : c);
+        out.value = result === null ? '' : _format(result);
+        var negative = out.getAttribute('data-balance-negative');
+        if (negative) out.classList.toggle(negative, result !== null && result < 0);
+    }
+
+    function bind() {
+        document.addEventListener('input', function (e) {
+            var scope = e.target.closest && e.target.closest('[data-balance]');
+            if (scope) update(scope);
+        });
+    }
+
+    return { bind: bind, update: update };
+})();
+
 /* ── line sums ──────────────────────────────────────────────────────────────
  * A live total of document lines while they are typed (first user: the order's positions, owner
  * 2026-10-18). DISPLAY ONLY: the stored total is the server's (debtor's preview, D11) — this
@@ -3642,6 +3711,96 @@ _Z77.core.priceMode = (function () {
             var scope = e.target.closest('[data-price-mode]');
             if (!scope) return;
             _queue = _queue.then(function () { return _convert(scope); }).catch(function () {});
+        });
+    }
+
+    return { bind: bind };
+})();
+
+/* ── row hints ──────────────────────────────────────────────────────────────
+ * A field of a row is MARKED while the SERVER has something to say about it, the text is its hover
+ * title (first user: the quantity of an order line that asks for more than the stock holds,
+ * «verfügbar 18 Fl.», P7b stage 6, owner 2026-12-19). The script only asks and sets the text as
+ * attributes (Rule 7: no markup, no comparing here). The server renders the marks with the page;
+ * without the script they stand as rendered and follow at the next save.
+ *
+ * Contract:
+ *   [data-row-hints="<url>"]      on the [data-rows] container: when a watched field changes or rows
+ *                                 are added, moved or removed, ONE POST {rows: [{<key>: value}, …]}
+ *                                 — every [data-row] in order, a row without watched fields as {}
+ *     [data-row-hint-key="<key>"] a watched field of a row
+ *     [data-row-hint]             the row's field the hint is about: with a text it gets
+ *                                 [data-warn] (the marked look, _forms.scss), the text as `title`
+ *                                 and as `aria-description`; without one all three go. The field
+ *                                 has no title of its own.
+ * The answer is plain JSON { hints: ['', 'verfügbar 18 Fl.', …] }, one text per row sent, '' =
+ * none. The request waits until the typing rests; the same rows are not asked twice; an older
+ * answer never wins. Nobody pressed anything for it, so it is quiet: no pending state, no message
+ * when it fails (an expired session included) — the marks stay as they are.
+ */
+_Z77.core.rowHints = (function () {
+    var REST_MS = 300;
+
+    function _rowsOf(box) {
+        return Array.prototype.filter.call(box.children, function (el) { return el.hasAttribute('data-row'); });
+    }
+
+    function _show(row, text) {
+        var field = row.querySelector('[data-row-hint]');
+        if (!field) return;
+        if (text === '') {
+            ['data-warn', 'title', 'aria-description'].forEach(function (name) { field.removeAttribute(name); });
+            return;
+        }
+        field.setAttribute('data-warn', '');
+        field.setAttribute('title', text);
+        field.setAttribute('aria-description', text);
+    }
+
+    function _ask(box) {
+        if (!box.isConnected) return;
+        var rows = _rowsOf(box);
+        var body = JSON.stringify({ rows: rows.map(function (row) {
+            var values = {};
+            row.querySelectorAll('[data-row-hint-key]').forEach(function (field) {
+                values[field.getAttribute('data-row-hint-key')] = field.value;
+            });
+            return values;
+        }) });
+        if (body === box._z77HintsAsked) return;
+        box._z77HintsAsked = body;
+        var meta = document.querySelector('meta[name="csrf-token"]');
+        fetch(box.getAttribute('data-row-hints'), {
+            method:  'POST',
+            mode:    'same-origin',
+            headers: {
+                'Content-Type':     'application/json',
+                'X-CSRF-Token':     meta ? meta.getAttribute('content') : '',
+                'X-Requested-With': 'XMLHttpRequest'
+            },
+            body: body
+        }).then(function (r) {
+            return r.ok && (r.headers.get('content-type') || '').indexOf('json') !== -1 ? r.json() : null;
+        }).then(function (answer) {
+            if (body !== box._z77HintsAsked) return;                     // a newer question is on its way
+            if (!answer || !Array.isArray(answer.hints)) { box._z77HintsAsked = null; return; }
+            rows.forEach(function (row, i) { _show(row, typeof answer.hints[i] === 'string' ? answer.hints[i] : ''); });
+        }).catch(function () { if (body === box._z77HintsAsked) box._z77HintsAsked = null; });
+    }
+
+    function _soon(box) {
+        clearTimeout(box._z77HintsTimer);
+        box._z77HintsTimer = setTimeout(function () { _ask(box); }, REST_MS);
+    }
+
+    function bind() {
+        ['input', 'change'].forEach(function (type) {
+            document.addEventListener(type, function (e) {
+                var t = e.target;
+                if (!t.matches || !t.matches('[data-row-hint-key], [data-row-hints]')) return;
+                var box = t.closest('[data-row-hints]');
+                if (box) _soon(box);
+            });
         });
     }
 
@@ -4470,8 +4629,10 @@ document.addEventListener('DOMContentLoaded', function () {
     _Z77.core.treePicker.bind();
     _Z77.core.pickList.bind();
     _Z77.core.sums.bind();
+    _Z77.core.balance.bind();
     _Z77.core.datedRates.bind();
     _Z77.core.priceMode.bind();
+    _Z77.core.rowHints.bind();
     _Z77.core.windows.bind();
     _Z77.core.menu.bind();
     _Z77.core.help.bind();

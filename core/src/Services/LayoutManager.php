@@ -247,38 +247,55 @@ class LayoutManager
                 nameSpace: $layoutNameSpace,
                 throwError: true
             ), $layoutNameSpace],
-            [$this->controllerLayoutConfig(), $this->nameSpace],
+            [self::controllerLayoutConfig($this->module, $this->group, $this->controller), $this->nameSpace],
         ];
     }
 
-    /** The controller's own layout config; an empty one when the controller has none. */
-    private function controllerLayoutConfig(): Config
+    /**
+     * A controller's own layout config; an empty one when the controller has none. Group-nested to
+     * mirror the controller's location: `src/Ui/Config/{Group}/{controller}Config.inc.php`, or
+     * `{controller}Config` when flat — two controllers may share a base name across groups.
+     */
+    private static function controllerLayoutConfig(string $module, string $group, string $controller): Config
     {
         return DI::getConfigManager()->getArrayConfig(
-            configName: 'Ui/Config/' . $this->controllerResourcePath() . 'Config',
-            nameSpace: $this->nameSpace,
+            configName: 'Ui/Config/' . ($group !== '' ? $group . '/' : '') . lcfirst($controller) . 'Config',
+            nameSpace: Naming::toNamespaceString(['Z77', 'Module', $module]),
             throwError: false
         );
     }
 
     /**
-     * The module whose layout this page wears (LAYOUT-MODULE-001): the requested one, unless the
-     * CONTROLLER layout config names another — `'layoutModule' => 'frontend'`. Skeleton, sections,
-     * assets, site identity and offered languages are then that module's, override-first; `main`,
-     * routing, roles and page cache stay the requested module's. Not installed → 404: the page has
-     * no layout to stand in. Asked through the module keys, because hasModule() throws for a
-     * missing DEFAULT module, which `frontend` is on stock.
+     * The module whose layout the pages of a controller wear (LAYOUT-MODULE-001): its own, unless
+     * the CONTROLLER layout config names another — `'layoutModule' => 'frontend'`. The only reader
+     * of that key: {@see getLayoutModule()} asks it for the running request, the metadata list for
+     * every navigation entry. Says what the config names, installed or not.
+     *
+     * @param string $group      as the class path writes it: `Main`, or '' for a flat controller
+     * @param string $controller the class base name: `WelcomeController`
+     */
+    public static function layoutModuleOf(string $module, string $group, string $controller): string
+    {
+        return self::controllerLayoutConfig($module, $group, $controller)->get('layoutModule') ?? $module;
+    }
+
+    /**
+     * The module whose layout this page wears: {@see layoutModuleOf()} of the requested controller.
+     * Skeleton, sections, assets, site identity and offered languages are that module's,
+     * override-first; `main`, routing, roles and page cache stay the requested module's. Not
+     * installed → 404: the page has no layout to stand in. Asked through the module keys, because
+     * hasModule() throws for a missing DEFAULT module, which `frontend` is on stock.
      *
      * @throws NotFoundException
      */
     public function getLayoutModule(): string
     {
         if ($this->layoutModule === null) {
-            $named = $this->controllerLayoutConfig()->get('layoutModule');
-            if ($named !== null && !in_array($named, DI::getModuleManager()->getModuleKeys(), true)) {
-                throw new NotFoundException("Layout module not found: {$named}");
+            $layoutModule = self::layoutModuleOf($this->module, $this->group, $this->controller);
+            if ($layoutModule !== $this->module && !in_array($layoutModule, DI::getModuleManager()->getModuleKeys(), true)) {
+                throw new NotFoundException("Layout module not found: {$layoutModule}");
             }
-            $this->layoutModule = $named ?? $this->module;
+            $this->layoutModule = $layoutModule;
         }
 
         return $this->layoutModule;
@@ -305,20 +322,6 @@ class LayoutManager
         return $this->group !== ''
             ? $this->group . '/' . $this->controller
             : $this->controller;
-    }
-
-    /**
-     * Controller config resource path, group-nested to mirror the controller's
-     * location: `{Group}/{controller}` (lcfirst), or `{controller}` when flat.
-     * Resolves to `src/Ui/Config/{Group}/{controller}Config.inc.php`. Group
-     * nesting prevents config collisions when two controllers share a base name
-     * across groups.
-     */
-    private function controllerResourcePath(): string
-    {
-        return $this->group !== ''
-            ? $this->group . '/' . lcfirst($this->controller)
-            : lcfirst($this->controller);
     }
 
     // -------------------------------------------------------------------------

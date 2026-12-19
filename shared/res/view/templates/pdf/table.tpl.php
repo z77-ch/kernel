@@ -84,8 +84,9 @@ foreach ($rows as $row) {
     $eyebrowHeight = $eyebrow !== '' ? $lineHeight * 0.75 : 0.0;
     $height        = $lines * $lineHeight + 1 + $eyebrowHeight;
 
-    // A row never splits; a row that does not fit moves to a new page, the header with it.
-    if ($y + $height > $pdf->breakAt()) {
+    // A row never splits; a row that does not fit moves to a new page, the header with it. The room
+    // its rule takes counts too — without it a ruled row at the very bottom split over two pages.
+    if ($y + $height + (!empty($row['rule']) ? 0.8 : 0.0) > $pdf->breakAt()) {
         $pdf->addPage();
         $y = $header ? $drawHeader($pdf->y()) : $pdf->y();
         $pdf->font(!empty($row['bold']) ? 'B' : '', $fontSize);
@@ -102,6 +103,9 @@ foreach ($rows as $row) {
     }
     $pdf->textColor(!empty($row['muted']) ? 110 : 0);
     $top = $y + $eyebrowHeight;   // the text and every other cell start below the eyebrow
+    // One baseline per row: paragraph() centres a line in $lineHeight, text() in the font's own, lower
+    // box — the one-line cells go down by half the difference (owner 2026-12-19).
+    $level = $wrap === null ? 0.0 : ($lineHeight - $pdf->lineHeightOf()) / 2;
 
     $cx = $x;
     foreach ($columns as $i => $column) {
@@ -117,7 +121,7 @@ foreach ($rows as $row) {
             $pdf->paragraph($cx + $pad + $indent, $top + 0.5, $w - 2 * $pad - $indent, $text, $lineHeight);
         } elseif ($text !== '') {
             $shift = $wrap === null && $i === 0 ? $indent : 0.0;
-            $pdf->text($cx + $pad + $shift, $top + 0.5, $pdf->fit($text, $w - 2 * $pad - $shift), $column['align'] ?? 'L', $w - 2 * $pad - $shift);
+            $pdf->text($cx + $pad + $shift, $top + 0.5 + $level, $pdf->fit($text, $w - 2 * $pad - $shift), $column['align'] ?? 'L', $w - 2 * $pad - $shift);
         }
         $cx += $w;
     }
