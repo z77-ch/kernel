@@ -8,7 +8,7 @@ use Z77\Shared\Throttle\FileThrottle;
 
 /**
  * The sign-in log of every door — backend, member, app: who signed in, who was refused, whose
- * access changed (docs/topics/access-log.md). Read on Stammdaten › System › Anmeldeprotokoll.
+ * access changed (docs/topics/access-log.md). Read on Service › Protokolle › Anmeldeprotokoll.
  *
  * Bookkeeping, not a gate (like {@see \Z77\Shared\Forms\FormLog}): it decides nothing. ⚠️ Nothing
  * here throws or prints: a full disk costs a line, never a sign-in.

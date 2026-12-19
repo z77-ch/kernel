@@ -131,19 +131,6 @@
         "parent_key": "stammdaten-system"
     },
     {
-        "key": "access-log",
-        "name": "Anmeldeprotokoll",
-        "module": "backend",
-        "group": "system",
-        "controller": "access-log",
-        "action": "list",
-        "slot": "",
-        "active": true,
-        "param": "",
-        "sort_key": 2,
-        "parent_key": "stammdaten-system"
-    },
-    {
         "key": "service",
         "name": "Service",
         "module": "",
@@ -209,19 +196,6 @@
         "parent_key": "service"
     },
     {
-        "key": "form-log",
-        "name": "Formular-Protokoll",
-        "module": "backend",
-        "group": "service",
-        "controller": "form-log",
-        "action": "list",
-        "slot": "",
-        "active": true,
-        "param": "",
-        "sort_key": 4,
-        "parent_key": "service"
-    },
-    {
         "key": "stats",
         "name": "Statistik",
         "module": "backend",
@@ -235,6 +209,45 @@
         "parent_key": "service"
     },
     {
+        "key": "service-protokolle",
+        "name": "Protokolle",
+        "module": "",
+        "group": "",
+        "controller": "",
+        "action": "",
+        "slot": "",
+        "active": true,
+        "param": "",
+        "sort_key": 7,
+        "parent_key": "service"
+    },
+    {
+        "key": "form-log",
+        "name": "Formular-Protokoll",
+        "module": "backend",
+        "group": "service",
+        "controller": "form-log",
+        "action": "list",
+        "slot": "",
+        "active": true,
+        "param": "",
+        "sort_key": 0,
+        "parent_key": "service-protokolle"
+    },
+    {
+        "key": "access-log",
+        "name": "Anmeldeprotokoll",
+        "module": "backend",
+        "group": "system",
+        "controller": "access-log",
+        "action": "list",
+        "slot": "",
+        "active": true,
+        "param": "",
+        "sort_key": 1,
+        "parent_key": "service-protokolle"
+    },
+    {
         "key": "log-files",
         "name": "Logs",
         "module": "backend",
@@ -244,7 +257,7 @@
         "slot": "",
         "active": true,
         "param": "",
-        "sort_key": 7,
-        "parent_key": "service"
+        "sort_key": 2,
+        "parent_key": "service-protokolle"
     }
 ]

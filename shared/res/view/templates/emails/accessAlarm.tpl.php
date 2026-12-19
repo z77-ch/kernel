@@ -29,7 +29,7 @@
 
 <p>Bereich: <strong><?= e($door) ?></strong></p>
 
-<p>Details im Backend unter Stammdaten › System › Anmeldeprotokoll, Filter «Abgewiesen».</p>
+<p>Details im Backend im Anmeldeprotokoll, Filter «Abgewiesen».</p>
 
 <?php if (!$reused): ?>
 <p style="color:#666666;">Zu diesem Bereich kommt in den nächsten Stunden keine weitere Meldung, auch wenn es weitergeht.</p>
