@@ -5,6 +5,7 @@ namespace Z77\Core\Services;
 use Z77\Core\DI,
     Z77\Core\Config\Config,
     Z77\Core\Exception\LayoutManagerException,
+    Z77\Core\Exception\NotFoundException,
     Z77\Core\Controller\ControllerHandler,
     Z77\Core\Http\RequestMode,
     Z77\Shared\Libraries\Convention\Naming,
@@ -37,6 +38,9 @@ class LayoutManager
     private string $controller;
     private string $action;
     private string $nameSpace;
+
+    /** The module whose layout the page wears; null until {@see getLayoutModule()} read it. */
+    private ?string $layoutModule = null;
 
     private array $partialFilePaths = [];
     private string $documentTplPath = '';
@@ -93,7 +97,8 @@ class LayoutManager
      * Fetch mode: only sets the fetch skeleton, skips config loading — after the
      * action, completeFetchMain() fills an empty `main` (LISTING-FETCH-001).
      * Page mode:
-     *   1. Module config Ui/Config/layoutConfig.inc.php — required, defines defaults
+     *   1. Module config Ui/Config/layoutConfig.inc.php — required, defines defaults; the own
+     *      module's, or the one of the module the controller config names ({@see getLayoutModule()})
      *   2. Controller config Ui/Config/{controller}Config.inc.php — optional, extends/overrides
      *   3. Default skeleton fallback if no config set one
      *   4. Action template fallback if body.main is empty — none found is not an
@@ -111,8 +116,8 @@ class LayoutManager
             return $this;
         }
 
-        foreach ($this->layoutConfigs() as $layoutConfig) {
-            $this->applyLayoutConfig($layoutConfig);
+        foreach ($this->layoutConfigs() as [$layoutConfig, $nameSpace]) {
+            $this->applyLayoutConfig($layoutConfig, $nameSpace);
         }
 
         if ($this->documentTplPath === '') {
@@ -172,10 +177,13 @@ class LayoutManager
             return;
         }
 
-        foreach ($this->layoutConfigs() as $layoutConfig) {
+        foreach ($this->layoutConfigs() as [$layoutConfig, $nameSpace]) {
+            if ($nameSpace !== $this->nameSpace) {
+                continue;   // `main` is the own module's, as in applyLayoutConfig()
+            }
             $entries = $layoutConfig->get(['levelElements', 'body', 'main'], []);
             foreach (is_string($entries) ? [$entries] : $entries as $entry) {
-                $normalized = $this->normalizePartialEntry($entry, 'body', 'main');
+                $normalized = $this->normalizePartialEntry($entry, 'body', 'main', $nameSpace);
                 $this->addPartials($normalized['name'], $normalized['path'], $normalized['nameSpace']);
             }
         }
@@ -223,30 +231,66 @@ class LayoutManager
     }
 
     /**
-     * The layout configs in the order they apply: the module's
-     * `Ui/Config/layoutConfig` (required, the defaults), then the controller's
-     * `Ui/Config/{controller}Config` (optional, extends / overrides).
+     * The layout configs in the order they apply, each with the namespace its entries default
+     * to: the `Ui/Config/layoutConfig` of the layout's module (required, the defaults), then the
+     * own controller's `Ui/Config/{controller}Config` (optional, extends / overrides).
      *
-     * @return list<Config>
+     * @return list<array{0: Config, 1: string}>
      */
     private function layoutConfigs(): array
     {
-        $configs = [DI::getConfigManager()->getArrayConfig(
-            configName: 'Ui/Config/layoutConfig',
-            nameSpace: $this->nameSpace,
-            throwError: true
-        )];
+        $layoutNameSpace = $this->layoutNameSpace();
 
-        $controllerLayoutConfig = DI::getConfigManager()->getArrayConfig(
+        return [
+            [DI::getConfigManager()->getArrayConfig(
+                configName: 'Ui/Config/layoutConfig',
+                nameSpace: $layoutNameSpace,
+                throwError: true
+            ), $layoutNameSpace],
+            [$this->controllerLayoutConfig(), $this->nameSpace],
+        ];
+    }
+
+    /** The controller's own layout config; an empty one when the controller has none. */
+    private function controllerLayoutConfig(): Config
+    {
+        return DI::getConfigManager()->getArrayConfig(
             configName: 'Ui/Config/' . $this->controllerResourcePath() . 'Config',
             nameSpace: $this->nameSpace,
             throwError: false
         );
-        if ($controllerLayoutConfig) {
-            $configs[] = $controllerLayoutConfig;
+    }
+
+    /**
+     * The module whose layout this page wears (LAYOUT-MODULE-001): the requested one, unless the
+     * CONTROLLER layout config names another — `'layoutModule' => 'frontend'`. Skeleton, sections,
+     * assets, site identity and offered languages are then that module's, override-first; `main`,
+     * routing, roles and page cache stay the requested module's. Not installed → 404: the page has
+     * no layout to stand in. Asked through the module keys, because hasModule() throws for a
+     * missing DEFAULT module, which `frontend` is on stock.
+     *
+     * @throws NotFoundException
+     */
+    public function getLayoutModule(): string
+    {
+        if ($this->layoutModule === null) {
+            $named = $this->controllerLayoutConfig()->get('layoutModule');
+            if ($named !== null && !in_array($named, DI::getModuleManager()->getModuleKeys(), true)) {
+                throw new NotFoundException("Layout module not found: {$named}");
+            }
+            $this->layoutModule = $named ?? $this->module;
         }
 
-        return $configs;
+        return $this->layoutModule;
+    }
+
+    private function layoutNameSpace(): string
+    {
+        $module = $this->getLayoutModule();
+
+        return $module === $this->module
+            ? $this->nameSpace
+            : Naming::toNamespaceString(['Z77', 'Module', $module]);
     }
 
     /**
@@ -292,11 +336,12 @@ class LayoutManager
     public function buildView(): HtmlView
     {
         return new HtmlView(
-            skeletonPath: $this->documentTplPath,
-            partials:     $this->partialFilePaths,
-            css:          $this->assets['css'],
-            js:           $this->assets['js'],
-            nameSpace:    $this->nameSpace,
+            skeletonPath:    $this->documentTplPath,
+            partials:        $this->partialFilePaths,
+            css:             $this->assets['css'],
+            js:              $this->assets['js'],
+            nameSpace:       $this->nameSpace,
+            layoutNameSpace: $this->layoutNameSpace(),
         );
     }
 
@@ -571,19 +616,25 @@ class LayoutManager
      * Body section keys are free-form (header, main, footer, sidebar, ...) and become
      * template variables in the skeleton. Reserved names (must not be used as section
      * keys): head, css, jsHead, jsFooter — these are layout system variables.
+     *
+     * @param string $nameSpace the module the config belongs to — the default of every entry
+     *                          that names none. A borrowed layout's `body.main` is left out:
+     *                          `main` is the own action's.
      */
-    private function applyLayoutConfig(Config $layoutConfig): void
+    private function applyLayoutConfig(Config $layoutConfig, string $nameSpace): void
     {
         $documentName = $layoutConfig->get(['documentTpl', 'name'], null);
         if ($documentName !== null) {
-            $nameSpace = $layoutConfig->get(['documentTpl', 'nameSpace'], $this->nameSpace);
-            $this->setSkeletonTemplate($documentName, $nameSpace);
+            $this->setSkeletonTemplate($documentName, $layoutConfig->get(['documentTpl', 'nameSpace'], $nameSpace));
         } elseif (!$this->documentTplPath) {
-            $this->setSkeletonTemplate();
+            $this->setSkeletonTemplate(nameSpace: $nameSpace);
         }
 
         foreach ($layoutConfig->get('levelElements', []) as $level => $sections) {
             foreach ($sections as $section => $entries) {
+                if ($level === 'body' && $section === 'main' && $nameSpace !== $this->nameSpace) {
+                    continue;
+                }
                 // String shortcut: 'meta' => 'partials/head/meta'
                 // Array shortcut: 'main' => ['partials/intro', 'partials/cta']
                 // Full form:      'sidebar' => [['nameSpace' => '…', 'path' => '…', 'name' => '…']]
@@ -591,7 +642,7 @@ class LayoutManager
                 $entries = is_string($entries) ? [$entries] : $entries;
 
                 foreach ($entries as $entry) {
-                    $normalized = $this->normalizePartialEntry($entry, $level, $section);
+                    $normalized = $this->normalizePartialEntry($entry, $level, $section, $nameSpace);
                     $this->addPartials(
                         $normalized['name'],
                         $normalized['path'],
@@ -603,15 +654,15 @@ class LayoutManager
             }
         }
 
-        $this->loadCssFromConfig($layoutConfig->get('styleSheets', []));
-        $this->loadJsFromConfig($layoutConfig->get('javascripts', []));
+        $this->loadCssFromConfig($layoutConfig->get('styleSheets', []), $nameSpace);
+        $this->loadJsFromConfig($layoutConfig->get('javascripts', []), $nameSpace);
     }
 
     /**
      * Normalizes a single partial entry from layoutConfig to {nameSpace, path, name}.
      * Accepts string shortcut ('partials/head/meta') or full array form.
      */
-    private function normalizePartialEntry(mixed $entry, string $level, string $section): array
+    private function normalizePartialEntry(mixed $entry, string $level, string $section, string $nameSpace): array
     {
         if (is_string($entry)) {
             $entry = trim($entry);
@@ -622,7 +673,7 @@ class LayoutManager
             }
             $lastSlash = strrpos($entry, '/');
             return [
-                'nameSpace' => $this->nameSpace,
+                'nameSpace' => $nameSpace,
                 'path'      => $lastSlash !== false ? substr($entry, 0, $lastSlash) : '',
                 'name'      => $lastSlash !== false ? substr($entry, $lastSlash + 1) : $entry,
             ];
@@ -637,7 +688,7 @@ class LayoutManager
                 );
             }
             return [
-                'nameSpace' => $entry['nameSpace'] ?? $this->nameSpace,
+                'nameSpace' => $entry['nameSpace'] ?? $nameSpace,
                 'path'      => $path,
                 'name'      => $name,
             ];
@@ -649,23 +700,23 @@ class LayoutManager
         );
     }
 
-    private function loadCssFromConfig(array $styleSheets): void
+    private function loadCssFromConfig(array $styleSheets, string $nameSpace): void
     {
         foreach ($styleSheets as $styleSheet) {
             $this->addCss(
                 $styleSheet['name'] ?? LayoutDefaults::STYLESHEET_NAME,
-                $styleSheet['nameSpace'] ?? $this->nameSpace,
+                $styleSheet['nameSpace'] ?? $nameSpace,
                 $styleSheet['media'] ?? ''
             );
         }
     }
 
-    private function loadJsFromConfig(array $javascripts): void
+    private function loadJsFromConfig(array $javascripts, string $nameSpace): void
     {
         foreach ($javascripts as $javascript) {
             $this->addJs(
                 name:      $javascript['name'],
-                nameSpace: $javascript['nameSpace'] ?? $this->nameSpace,
+                nameSpace: $javascript['nameSpace'] ?? $nameSpace,
                 position:  $javascript['position'] ?? 'footer',
                 defer:     (bool) ($javascript['defer'] ?? true),
                 async:     (bool) ($javascript['async'] ?? false),

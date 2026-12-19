@@ -254,7 +254,7 @@ abstract class AbstractBaseController
 
     /**
      * Builds the language-switch list for the current environment (ADR-013):
-     * the module's offered languages (config key `languages`, opt-in) filtered to
+     * the languages the layout's module offers (config key `languages`, opt-in) filtered to
      * the global i18n whitelist. Each item carries the target URL (same page,
      * re-prefixed) and whether it is the active language. Empty when the module
      * offers fewer than two languages → the template renders no switch.
@@ -288,10 +288,9 @@ abstract class AbstractBaseController
 
     private function buildLanguageSwitch(string $current): array
     {
-        $request = DI::getRequest();
         $i18n    = DI::getI18n();
         $offered = array_values(array_filter(
-            DI::getModuleManager()->getModuleLanguages($request->getModule()),
+            DI::getModuleManager()->getModuleLanguages($this->layoutManager->getLayoutModule()),
             fn($code) => $i18n->isValidLanguage($code)
         ));
 
@@ -319,14 +318,15 @@ abstract class AbstractBaseController
      * @return array{canonical: string, alternates: list<array{hreflang: string, url: string}>}
      */
     /**
-     * The requested module's `site` config block (name, author, og:locale, preview
-     * image) resolved for the request language — the head partials print it as
+     * The `site` config block (name, author, og:locale, preview image) of the layout's
+     * module — {@see LayoutManager::getLayoutModule()}, normally the requested one —
+     * resolved for the request language; the head partials print it as
      * `$site`. No block → SiteIdentity::empty(), and the tags that need it stay out.
      */
     private function buildSiteIdentity(string $language): SiteIdentity
     {
         $request = DI::getRequest();
-        $config  = DI::getModuleManager()->getModuleConfig($request->getModule())?->get('site', []);
+        $config  = DI::getModuleManager()->getModuleConfig($this->layoutManager->getLayoutModule())?->get('site', []);
 
         return is_array($config) && $config !== []
             ? SiteIdentity::fromConfig($config, $language, $request->getBaseUrl())
@@ -347,7 +347,7 @@ abstract class AbstractBaseController
         $canonical = $origin . localizedUrl($base, $current);
 
         $offered = array_values(array_filter(
-            DI::getModuleManager()->getModuleLanguages($request->getModule()),
+            DI::getModuleManager()->getModuleLanguages($this->layoutManager->getLayoutModule()),
             fn($code) => $i18n->isValidLanguage($code)
         ));
 

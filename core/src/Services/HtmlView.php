@@ -16,15 +16,24 @@ class HtmlView
 {
     private array $context = [];
     private TemplateRenderer $renderer;
+    private TemplateRenderer $layoutRenderer;
 
+    /**
+     * @param string      $nameSpace       default namespace of `$this->partial()` in `body.main`
+     * @param string|null $layoutNameSpace … in the skeleton and every other section; null = $nameSpace.
+     *                                     Another one when the page wears another module's layout
+     *                                     ({@see LayoutManager::getLayoutModule()})
+     */
     public function __construct(
         private string $skeletonPath,
         private array  $partials,
         private array  $css,
         private array  $js,
         private string $nameSpace,
+        ?string        $layoutNameSpace = null,
     ) {
-        $this->renderer = new TemplateRenderer($this->nameSpace);
+        $this->renderer       = new TemplateRenderer($this->nameSpace);
+        $this->layoutRenderer = new TemplateRenderer($layoutNameSpace ?? $this->nameSpace);
     }
 
     public function assign(array $context): self
@@ -77,7 +86,7 @@ class HtmlView
         ]);
 
         // Skeleton gets layout vars + context — layout vars take precedence.
-        return $this->renderer->render(
+        return $this->layoutRenderer->render(
             $this->skeletonPath,
             array_merge($this->context, $layoutVars)
         );
@@ -90,9 +99,10 @@ class HtmlView
 
         foreach ($this->partials as $level => $sections) {
             foreach ($sections as $section => $paths) {
-                $html = '';
+                $html     = '';
+                $renderer = $level === 'body' && $section === 'main' ? $this->renderer : $this->layoutRenderer;
                 foreach ((array) $paths as $path) {
-                    $rendered = $this->renderer->render($path, $this->context);
+                    $rendered = $renderer->render($path, $this->context);
                     // Dev tool: body-level partials get overlay markers (head
                     // partials render meta/link tags — nothing to label).
                     $html .= $labels && $level === 'body'
