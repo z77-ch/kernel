@@ -1,4 +1,8 @@
 {
+    "errorPage.notFound.label": "Erreur 404",
+    "errorPage.notFound.title": "Cette page n’existe pas",
+    "errorPage.notFound.text": "L’adresse est peut-être mal écrite, ou la page a été déplacée ou supprimée.",
+    "errorPage.notFound.home": "Vers la page d’accueil",
     "common.help": "Aide",
     "common.helpAddition": "Complément",
     "js.helpEdit": "Compléter l'aide",

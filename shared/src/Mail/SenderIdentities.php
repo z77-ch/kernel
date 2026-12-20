@@ -12,8 +12,8 @@ use Z77\Shared\Entities\BackendUser;
  * note; later the newsletter) is signed with one of HIS sender identities: the identities of
  * the logged-in backend user, the first his default.
  *
- * The send page offers {@see all()} (preselecting {@see DEFAULT_INDEX}), the POST carries the
- * chosen INDEX, and the server asks {@see choose()} again — an index that is not one of THIS
+ * The send page offers {@see all()} (preselecting {@see DEFAULT_INDEX}; a page drawn again by the
+ * POST itself keeps the posted choice), the POST carries the chosen INDEX, and the server asks {@see choose()} again — an index that is not one of THIS
  * user's identities, or a user without any, is refused (Rule 7: the client only points, the
  * server decides). Without an identity there is no sending: the page shows the hint and no
  * button, the POST refuses.
@@ -39,6 +39,9 @@ final class SenderIdentities
      * reach it ({@see editUrl()}).
      */
     public const USER_ADMIN_URL = '/backend/system/backend-user/list';
+
+    /** What the page preselects: the index {@see choose()} was last asked for or {@see preselect()} found, when it is one of this user's. */
+    private int $chosen = self::DEFAULT_INDEX;
 
     public function __construct(private ?BackendUser $user)
     {
@@ -81,6 +84,10 @@ final class SenderIdentities
      * The identity the POST names — re-checked here: an index of THIS user's list only, and only
      * an identity that is valid now (a stored row edited by hand is not trusted). An absent
      * index means the default (a page that showed the one identity read-only). Null = refuse.
+     *
+     * The choice is remembered: {@see viewModel()} of the same object preselects it, so a page the
+     * POST draws again (the newsletter's test mail, a refused send) does not jump back to the first
+     * identity. An index that is not one of this user's leaves the default.
      */
     public function choose(mixed $index): ?SenderIdentity
     {
@@ -89,12 +96,26 @@ final class SenderIdentities
         } elseif (is_string($index) && ctype_digit($index)) {
             $index = (int) $index;
         }
-        if (!is_int($index)) {
-            return null;
-        }
-        $identity = $this->all()[$index] ?? null;
+        $identity     = is_int($index) ? ($this->all()[$index] ?? null) : null;
+        $this->chosen = $identity !== null ? $index : self::DEFAULT_INDEX;
 
         return $identity !== null && $identity->problems() === [] ? $identity : null;
+    }
+
+    /**
+     * Preselects the identity a record remembers from an earlier step (a newsletter's test mail):
+     * found by name and address, so an order changed meanwhile does not matter. One this user does
+     * not have (any more) leaves the default. A suggestion only — the POST is judged by {@see choose()}.
+     */
+    public function preselect(string $name, string $email): void
+    {
+        foreach ($this->all() as $i => $identity) {
+            if ($email !== '' && $identity->name === $name && strcasecmp($identity->email, $email) === 0) {
+                $this->chosen = $i;
+
+                return;
+            }
+        }
     }
 
     /** The user administration URL when this user may open it, '' otherwise. */
@@ -113,8 +134,9 @@ final class SenderIdentities
     }
 
     /**
-     * What `partials/senderIdentityField` renders: the labels by index, the preselected index,
-     * the missing hint and the edit link.
+     * What `partials/senderIdentityField` renders: the labels by index, the preselected index
+     * (the one {@see choose()} was asked for in this request or {@see preselect()} found, else the default), the missing hint
+     * and the edit link.
      *
      * @return array{identities: array<int, string>, selected: int, missing: string, editUrl: string, field: string}
      */
@@ -127,7 +149,7 @@ final class SenderIdentities
 
         return [
             'identities' => $labels,
-            'selected'   => self::DEFAULT_INDEX,
+            'selected'   => $this->chosen,
             'missing'    => $labels === [] ? self::MISSING : '',
             'editUrl'    => $labels === [] ? $this->editUrl() : '',
             'field'      => self::FIELD,

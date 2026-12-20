@@ -19,6 +19,8 @@ use Z77\Shared\Security\LocalPath;
  *
  * Returns messages, it does not throw: the caller (ContentValidator) reports them
  * as form errors. Messages are German — they are shown in the backend editor.
+ * {@see faults()} says the same WITH the place (field, list row, sub-field): what
+ * `partials/blockEditor` needs to show a refusal at the field.
  *
  * {@see normalize()} is the other half: the values of a checked row in the types
  * the schema stores them as (newsletter source parameters, ADR-062 addendum point 4).
@@ -51,20 +53,57 @@ final class BlockSchemaValidator
     public function errors(array $block, array $schema, string $context = ''): array
     {
         $prefix = $context === '' ? '' : $context . ': ';
-        $errors = [];
 
+        return array_map(static fn(array $fault): string => $prefix . $fault['text'], $this->faults($block, $schema));
+    }
+
+    /**
+     * The same check with the place of every fault: `field` = the descriptor's key, `row` = the
+     * index of a list row and `sub` = the field in an object row (both only where they apply).
+     * `message` stands AT the field («Darf nicht leer sein.»), `text` names it for a summary
+     * («Titel» darf nicht leer sein.) — {@see errors()} is the list of the texts.
+     *
+     * @param array<string, mixed>      $block
+     * @param list<array<string, mixed>> $schema
+     * @return list<array{field: string, row?: int, sub?: string, message: string, text: string}>
+     */
+    public function faults(array $block, array $schema): array
+    {
+        $faults = [];
         foreach ($schema as $field) {
             $key   = (string)($field['key'] ?? '');
             $label = (string)($field['label'] ?? $key);
             if ($key === '') {
                 continue;
             }
-            foreach ($this->fieldErrors($field, $block[$key] ?? null) as $message) {
-                $errors[] = $prefix . '«' . $label . '» ' . $message;
+            $value = $block[$key] ?? null;
+            $found = ($field['kind'] ?? 'text') === 'list'
+                ? $this->listFaults($field, $value)
+                : array_map(static fn(string $message): array => ['message' => $message], $this->fieldErrors($field, $value));
+            foreach ($found as $fault) {
+                $message  = $fault['message'];
+                $faults[] = ['field' => $key] + [
+                    'message' => mb_strtoupper(mb_substr($message, 0, 1)) . mb_substr($message, 1),
+                    'text'    => '«' . $label . '» ' . ($fault['text'] ?? $message),
+                ] + $fault;
             }
         }
 
-        return $errors;
+        return $faults;
+    }
+
+    /**
+     * Whether an EMPTY value of $field is refused — what the editor marks as required. The same
+     * reading as the checks below: `required`, for a list or a multiselect also `min`; a `bool`
+     * is never empty.
+     */
+    public static function isRequired(array $field): bool
+    {
+        return match ((string)($field['kind'] ?? 'text')) {
+            'bool'                => false,
+            'list', 'multiselect' => !empty($field['required']) || (int)($field['min'] ?? 0) > 0,
+            default               => !empty($field['required']),
+        };
     }
 
     /** @return list<string> */
@@ -73,7 +112,7 @@ final class BlockSchemaValidator
         $kind = (string)($field['kind'] ?? 'text');
 
         if ($kind === 'list') {
-            return $this->listErrors($field, $value);
+            return array_map(static fn(array $fault): string => $fault['text'] ?? $fault['message'], $this->listFaults($field, $value));
         }
         if ($kind === 'bool') {
             return [];
@@ -108,8 +147,12 @@ final class BlockSchemaValidator
         return $out;
     }
 
-    /** @return list<string> */
-    private function listErrors(array $field, mixed $value): array
+    /**
+     * A fault of the list itself has no `row`; one of a row carries it, and a `text` that names it.
+     *
+     * @return list<array{message: string, text?: string, row?: int, sub?: string}>
+     */
+    private function listFaults(array $field, mixed $value): array
     {
         $rows  = is_array($value) ? array_values($value) : [];
         $count = count($rows);
@@ -121,11 +164,13 @@ final class BlockSchemaValidator
             $min = 1;
         }
         if ($count < $min) {
-            $out[] = 'braucht mindestens ' . $min . ' Einträge.';
+            $out[] = ['message' => 'braucht mindestens ' . $min . ' Einträge.'];
         }
         if ($max > 0 && $count > $max) {
-            $out[] = 'erlaubt höchstens ' . $max . ' Einträge.';
+            $out[] = ['message' => 'erlaubt höchstens ' . $max . ' Einträge.'];
         }
+        $inRow = static fn(int $i, string $message): array
+            => ['row' => $i, 'message' => $message, 'text' => 'Eintrag ' . ($i + 1) . ' ' . $message];
 
         $item = $field['item'] ?? 'text';
         if (is_array($item)) {
@@ -134,7 +179,8 @@ final class BlockSchemaValidator
                 foreach ($item as $sub) {
                     $subKey = (string)($sub['key'] ?? '');
                     foreach ($this->fieldErrors($sub, $row[$subKey] ?? null) as $message) {
-                        $out[] = 'Eintrag ' . ($i + 1) . ', «' . (string)($sub['label'] ?? $subKey) . '» ' . $message;
+                        $out[] = ['row' => $i, 'sub' => $subKey, 'message' => $message,
+                            'text' => 'Eintrag ' . ($i + 1) . ', «' . (string)($sub['label'] ?? $subKey) . '» ' . $message];
                     }
                 }
             }
@@ -142,16 +188,16 @@ final class BlockSchemaValidator
             foreach ($rows as $i => $row) {
                 $id = self::documentId($row);
                 if ($id === null) {
-                    $out[] = 'Eintrag ' . ($i + 1) . ' ' . self::NOT_A_DOCUMENT;
+                    $out[] = $inRow($i, self::NOT_A_DOCUMENT);
                 } elseif (($refusal = $this->refusal($id, $field)) !== null) {
-                    $out[] = 'Eintrag ' . ($i + 1) . ' ' . $refusal;
+                    $out[] = $inRow($i, $refusal);
                 }
             }
         } else {
             $maxLength = (int)($field['maxLength'] ?? 0);
             foreach ($rows as $i => $row) {
                 if ($maxLength > 0 && mb_strlen(trim((string)$row)) > $maxLength) {
-                    $out[] = 'Eintrag ' . ($i + 1) . ' ist zu lang (höchstens ' . $maxLength . ' Zeichen).';
+                    $out[] = $inRow($i, 'ist zu lang (höchstens ' . $maxLength . ' Zeichen).');
                 }
             }
         }

@@ -476,6 +476,18 @@ class Request {
         return $this->module;
     }
 
+    /** False while the routing has not settled a module — on an address it refused (ErrorPage). */
+    public function hasModule(): bool
+    {
+        return isset($this->module);
+    }
+
+    /** The first path segment after the language, as requested; '' for the root. */
+    public function getFirstPathSegment(): string
+    {
+        return $this->pathSegments[0] ?? '';
+    }
+
     public function getGroup(): string
     {
         return $this->group;
@@ -561,6 +573,19 @@ class Request {
     public function getMode(): RequestMode
     {
         return $this->mode;
+    }
+
+    /**
+     * A file a page embeds (an image, a stylesheet, a script, a font) or a machine asks for
+     * (robots.txt, a sitemap), judged by its ending — not a person opening an address: a browser
+     * says `navigate` then. A missing one gets a short answer instead of a rendered page.
+     */
+    public function isForAsset(): bool
+    {
+        $path = substr($this->rawRequestUri, 0, strcspn($this->rawRequestUri, '?#'));
+
+        return ($_SERVER['HTTP_SEC_FETCH_MODE'] ?? '') !== 'navigate'
+            && preg_match('~\.(?:avif|bmp|css|eot|gif|ico|jpe?g|js|json|map|mjs|mp3|mp4|ogg|otf|png|svg|ttf|txt|webm|webmanifest|webp|woff2?|xml)$~i', $path) === 1;
     }
 
     private function resolveRequestMode(): RequestMode
@@ -839,6 +864,24 @@ class Request {
      */
     public function enterStatelessAction(): void
     {
+        $this->statelessAction = true;
+    }
+
+    /**
+     * The request ends on the website's 404 page (Z77\Core\Exception\ErrorPage): it stands on that
+     * page's route, rendered like a #[Stateless] read — no session, nobody signed in — and the
+     * requested path is dropped, so no link, canonical or language switch of the page carries it.
+     * The language of the address stays.
+     */
+    public function enterErrorPage(string $module, string $group): void
+    {
+        $this->module          = $module;
+        $this->group           = $group;
+        $this->controller      = ControllerHandler::ERROR_CONTROLLER;
+        $this->action          = ControllerHandler::ERROR_METHOD;
+        $this->language      ??= DI::getI18n()->getDefaultLanguage();   // refused before it was read
+        $this->pathSegments    = [];
+        $this->slugs           = [];
         $this->statelessAction = true;
     }
 

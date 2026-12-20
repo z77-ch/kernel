@@ -31,6 +31,12 @@ final class PageEditing
     /** May the current user switch the page editor on here? (full page + editor role) */
     public static function available(): bool
     {
+        // A #[Stateless] read or the 404 page has no session and so no user — and the auth services
+        // are not even registered there (Bootstrap::pullUp()).
+        if (DI::getRequest()->isStateless()) {
+            return false;
+        }
+
         return self::availableFor(
             DI::getRequest()->getMode() === RequestMode::Page,
             DI::getAuthService()->getCurrentUser()

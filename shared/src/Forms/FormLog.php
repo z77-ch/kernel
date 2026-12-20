@@ -61,8 +61,8 @@ final class FormLog
     /** The identity value is cut to an e-mail address's maximum length (RFC 5321). */
     public const IDENTITY_LENGTH = 254;
 
-    /** {@see self::recent()} reads at most this many bytes from the end of the monthly files. */
-    public const TAIL_BYTES = 524288;
+    /** {@see self::recent()} reads at most this many bytes from the end of the monthly files — as the access log. */
+    public const TAIL_BYTES = 4194304;
 
     /** Set by the flow during a submit, consumed by the next write(). */
     private static ?string $note = null;
@@ -183,40 +183,40 @@ final class FormLog
     }
 
     /**
-     * The newest lines — the backend view reads this. Only the TAIL of the monthly files is read
-     * ({@see self::TAIL_BYTES} in all, newest month first): a month of hostile traffic must not
-     * load into memory to show a page of rows (FORM-LOG-BOUND-001).
+     * The newest lines with their unix `time`, newest first — the backend view reads this. Only the
+     * TAIL of the monthly files is read ({@see self::TAIL_BYTES} in all, newest month first): a
+     * month of hostile traffic must not load into memory to show a page of rows (FORM-LOG-BOUND-001).
+     * `cut` says that older lines exist which are not here. A line without a readable time is skipped.
      *
-     * @return list<array<string, mixed>> newest first
+     * @return array{rows: list<array<string, mixed>>, cut: bool}
      */
-    public static function recent(int $limit = 200): array
+    public static function recent(): array
     {
         $dir = self::dir();
         if ($dir === null) {
-            return [];
+            return ['rows' => [], 'cut' => false];
         }
 
-        $files = glob($dir . '/form-*.jsonl') ?: [];
+        $files = glob($dir . '/form-[0-9][0-9][0-9][0-9]-[0-9][0-9].jsonl') ?: [];
         rsort($files); // newest month first by name, which sorts chronologically
 
         $rows   = [];
+        $cut    = false;
         $budget = self::TAIL_BYTES;
         foreach ($files as $file) {
+            $cut = $cut || (int) @filesize($file) > $budget;
             foreach (array_reverse(self::tail($file, $budget)) as $line) {
                 $row = json_decode($line, true);
-                if (is_array($row)) {
-                    $rows[] = $row;
+                $at  = is_array($row) && is_string($row['at'] ?? null) ? strtotime($row['at']) : false;
+                if ($at !== false) {
+                    $rows[] = ['time' => $at] + $row;
                 }
-                if (count($rows) >= $limit) {
-                    return $rows;
-                }
-            }
-            if ($budget <= 0) {
-                break;
             }
         }
+        // Two submits that end together may be written out of order. Stable: the file's order stays within a second.
+        usort($rows, static fn(array $a, array $b): int => $b['time'] <=> $a['time']);
 
-        return $rows;
+        return ['rows' => $rows, 'cut' => $cut];
     }
 
     /**

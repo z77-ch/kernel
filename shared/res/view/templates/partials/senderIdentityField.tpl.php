@@ -7,7 +7,8 @@
  *
  *   <?= $this->partial('partials/senderIdentityField', $senders->viewModel(), 'Z77\\Shared') ?>
  *
- *   - several identities → a select of «Name <email>», the default (the first) preselected;
+ *   - several identities → a select of «Name <email>», the default (the first) preselected — on a
+ *     page the POST draws again, the posted one (`SenderIdentities::choose()` remembers it);
  *   - exactly one → shown read-only, the index as a hidden field;
  *   - none → the hint «Erfasse zuerst eine E-Mail an deinem User» (with a link to the user
  *     administration when the user may open it) and NO field — the caller renders no send button.

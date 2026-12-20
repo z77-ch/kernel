@@ -38,7 +38,10 @@
  * no choice (the server refuses it) — it stays the select's placeholder, but the popover has no
  * «all» row and there is no «×»; `$selectId` puts the id on the select, so the form's
  * `<label for>` and «n Fehler» reach the field (core.js sends their click to the field);
- * `$invalid` marks the select `aria-invalid` (the field draws the error border).
+ * `$invalid` marks the select `aria-invalid` (the field draws the error border); `$selectAttrs` are
+ * further attributes of the select — the `form` of a field that stands outside its form, a
+ * `data-help-key` (2026-12-20, the newsletter's «Gruppe»). The field itself carries the id
+ * `{$id}-field`, so a fetch region that follows the select gives the focus back to it.
  *
  * A kernel partial, namespace `Z77\Shared`; the classes are module-backend's `_tree-picker.scss`.
  *
@@ -56,6 +59,7 @@
  * @var bool $required         field: «no value» is no choice — no «all» row, no «×» (default false)
  * @var string|null $selectId  field: the select's id, for a `<label for>` (default none)
  * @var bool $invalid          field: the select carries `aria-invalid="true"` (default false)
+ * @var array<string, string> $selectAttrs  field: further attributes of the select, name → value (default none)
  * @var int|null $allCount     what «all» holds — optional
  * @var array<string, string> $labels  optional overrides of the popover's texts (see $text below)
  */
@@ -68,6 +72,10 @@ $emptyValue = (string) ($emptyValue ?? '');
 $required   = (bool) ($required ?? false);
 $selectId   = isset($selectId) && $selectId !== '' ? (string) $selectId : null;
 $invalid    = (bool) ($invalid ?? false);
+$selectAttr = '';
+foreach ($selectAttrs ?? [] as $attr => $attrValue) {
+    $selectAttr .= ' ' . e((string) $attr) . '="' . e((string) $attrValue) . '"';
+}
 $text     = array_merge([
     'search' => 'Suchen …',
     'top'    => 'Alle',
@@ -126,7 +134,7 @@ $valueHtml = static function () use ($current, $allLabel, $up, $path): string {
 <?php if ($name !== null): ?>
 <div class="be-tree-picker be-tree-picker--field" id="<?= e($id) ?>" data-tree-picker data-tree-picker-field>
     <details class="be-tree-picker__details" hidden>
-        <summary class="be-tree-picker__field"<?= $path !== [] ? ' title="' . e(implode(' › ', $path)) . '"' : '' ?>>
+        <summary class="be-tree-picker__field"<?= $path !== [] ? ' title="' . e(implode(' › ', $path)) . '"' : '' ?> id="<?= e($id) ?>-field">
             <span class="be-tree-picker__value"><?= raw($valueHtml()) ?></span>
             <span class="be-tree-picker__caret" aria-hidden="true">▼</span>
         </summary>
@@ -135,7 +143,7 @@ $valueHtml = static function () use ($current, $allLabel, $up, $path): string {
     <?php if (!$required): ?>
     <button type="button" class="be-tree-picker__clear" data-tree-picker-clear title="<?= e($text['clear']) ?>" aria-label="<?= e($label . ': ' . $text['clear']) ?>" hidden>×</button>
     <?php endif; ?>
-    <select class="be-tree-picker__select" name="<?= e($name) ?>"<?= $selectId !== null ? ' id="' . e($selectId) . '"' : '' ?> aria-label="<?= e($label) ?>"<?= $invalid ? ' aria-invalid="true"' : '' ?> data-tree-picker-select>
+    <select class="be-tree-picker__select" name="<?= e($name) ?>"<?= $selectId !== null ? ' id="' . e($selectId) . '"' : '' ?> aria-label="<?= e($label) ?>"<?= $invalid ? ' aria-invalid="true"' : '' ?><?= raw($selectAttr) ?> data-tree-picker-select>
         <option value="<?= e($emptyValue) ?>"<?= $current === null ? ' selected' : '' ?>><?= e($allLabel) ?></option>
         <?php foreach ($nodes as $node): if (!$canPick($node)) { continue; } $key = (string) $node['id']; ?>
         <option value="<?= e($key) ?>"<?= $key === $current ? ' selected' : '' ?>><?= e(implode(' › ', $chain($key))) ?><?= ($node['note'] ?? '') !== '' ? ' (' . e($node['note']) . ')' : '' ?></option>

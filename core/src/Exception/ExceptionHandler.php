@@ -8,12 +8,22 @@ use Z77\Shared\Alert\ErrorAlarm;
 
 class ExceptionHandler
 {
+    /** The status of the answer being built by {@see handle()}; a fatal while rendering it keeps it. */
+    private static ?int $answering = null;
+
     /**
-     * Zentraler Exception-Handler.
+     * Answers a request that ends without a page (routing.md «error pages»): 404 for an unknown
+     * address, file or entry, 400 for an invalid route. Exits.
      *
-     * Format-Auswahl:
-     *   - 'html' / 'json'     → expliziter Override
-     *   - 'auto' (default)    → Request-Mode bestimmt: Fetch → json, Page → html
+     * Who gets what:
+     *   - stateless route (/api)  → the API error envelope, always
+     *   - fetch request           → JSON; a missing FILE: one short sentence
+     *   - an embedded file        → one short sentence, no page rendered
+     *   - a person                → an error page ({@see ErrorPage}), never the message
+     * `display_errors` on adds the message and a trace without arguments. No error answer is
+     * cacheable or indexable.
+     *
+     * $format: 'html' / 'json' force one, 'auto' (default) lets the request's mode decide.
      */
     public static function handle(\Throwable $e, string $format = 'auto'): void
     {
@@ -28,6 +38,7 @@ class ExceptionHandler
             $statusCode = 400;
         }
 
+        self::$answering = $statusCode;
         http_response_code($statusCode);
 
         // Stateless route (e.g. /api): ALWAYS the API error envelope — JSON,
@@ -43,42 +54,39 @@ class ExceptionHandler
             exit;
         }
 
-        if ($e instanceof FileNotFoundException) {
-            header('Content-Type: text/html; charset=utf-8');
-            SecurityHeaders::send();
-            echo 'Error 404: File Not Found';
-            exit;
+        $display = (bool)ini_get('display_errors');
+        if (!$display) {
+            // What the action or a template printed before it gave up is no part of the answer.
+            self::dropOutput();
         }
 
         if ($format === 'auto') {
             $format = self::resolveFormatFromRequest();
-        }
-
-        $errorMessage = $e->getMessage();
-
-        if ($format === 'json') {
-            header('Content-Type: application/json; charset=utf-8');
-            echo json_encode([
-                'error'   => $errorMessage,
-                'code'    => $statusCode,
-                'details' => ini_get('display_errors') ? self::traceWithoutArgs($e) : null,
-            ], JSON_PRETTY_PRINT);
-        } else {
-            header('Content-Type: text/html; charset=utf-8');
-            SecurityHeaders::send();
-            echo "<h1>{$statusCode}</h1>";
-            echo "<p>" . htmlspecialchars($errorMessage) . "</p>";
-
-            if (ini_get('display_errors')) {
-                echo "<pre>" . htmlspecialchars($e->getTraceAsString()) . "</pre>"; // arguments in a trace are request data
+            if (($format === 'json' && $e instanceof FileNotFoundException) || self::isForAsset()) {
+                self::sendHtml(static fn(): string => self::shortText($statusCode));
+                exit;
             }
         }
 
+        if ($format === 'json') {
+            self::sendErrorHeaders('application/json');
+            echo json_encode([
+                'error'   => $display ? $e->getMessage() : self::shortText($statusCode),
+                'code'    => $statusCode,
+                'details' => $display ? self::traceWithoutArgs($e) : null,
+            ], JSON_PRETTY_PRINT);
+            exit;
+        }
+
+        self::sendHtml(
+            static fn(): string => $statusCode === 404 ? ErrorPage::notFound() : ErrorPage::plain($statusCode),
+            $display ? $e : null
+        );
         exit;
     }
 
     /**
-     * The trace for a JSON answer (DEBUG-TRACE-ARGS-001): file, line, class and
+     * The trace an answer may carry (DEBUG-TRACE-ARGS-001): file, line, class and
      * function of every frame, never the `args` — the values a frame was called
      * with (a password handed to the SMTP transport, a token) must not leave in a
      * response that any client of a DEBUG installation receives. Whether PHP
@@ -97,6 +105,90 @@ class ExceptionHandler
         );
     }
 
+    /** Class, message, place and trace as plain text, for the developer under an error page. */
+    private static function detailsOf(\Throwable $e): string
+    {
+        $lines = [explode("\0", get_class($e))[0] . ': ' . $e->getMessage(), $e->getFile() . ':' . $e->getLine(), ''];
+        foreach (self::traceWithoutArgs($e) as $i => $frame) {
+            $lines[] = "#{$i} " . (isset($frame['file']) ? $frame['file'] . ':' . ($frame['line'] ?? 0) : '[internal function]')
+                . ' ' . ($frame['class'] ?? '') . ($frame['type'] ?? '') . $frame['function'] . '()';
+        }
+
+        return implode("\n", $lines);
+    }
+
+    /**
+     * The one way an HTML error answer goes out: headers first (so a page that fails while it is
+     * rendered cannot change them), then the markup — none for HEAD, which is not rendered either.
+     * $page that throws or answers nothing leaves one last sentence: ErrorPage itself may be what a
+     * half-uploaded release is missing.
+     *
+     * @param \Closure(): string $page
+     * @param ?\Throwable $e shown under the page; null in production
+     */
+    private static function sendHtml(\Closure $page, ?\Throwable $e = null): void
+    {
+        self::sendErrorHeaders('text/html');
+        if (self::isHeadRequest()) {
+            return;
+        }
+        try {
+            $html = $page();
+        } catch (\Throwable $failure) {
+            error_log('ExceptionHandler: no error page — ' . $failure);
+            $html = '';
+        }
+        if ($html === '') {
+            $html = '<!DOCTYPE html><html lang="de"><head><meta charset="UTF-8"><title>Fehler</title></head>'
+                . '<body><h1>Die Seite kann nicht angezeigt werden.</h1></body></html>';
+        }
+        if ($e !== null) {
+            // Escaped: a message can quote the request.
+            $details = '<pre class="z77-error-details">'
+                . htmlspecialchars(self::detailsOf($e), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</pre>';
+            $end  = strripos($html, '</body>');
+            $html = $end === false ? $html . $details : substr_replace($html, $details, $end, 0);
+        }
+        echo $html;
+    }
+
+    /** Content type, the security headers, and: nobody stores or indexes an error. */
+    private static function sendErrorHeaders(string $type): void
+    {
+        if (headers_sent()) {
+            return;
+        }
+        // Validators and cache marks of the answer that failed belong to a page, not to this one.
+        foreach (['ETag', 'Last-Modified', 'Content-Length', 'Content-Disposition', 'X-Z77-PageCache'] as $name) {
+            header_remove($name);
+        }
+        header('Content-Type: ' . $type . '; charset=utf-8');
+        header('Cache-Control: no-store');
+        header('X-Robots-Tag: noindex');
+        if ($type === 'text/html') {
+            try {
+                SecurityHeaders::send();
+            } catch (\Throwable $failure) {
+                error_log('ExceptionHandler: no security headers — ' . $failure->getMessage());
+            }
+        }
+    }
+
+    private static function shortText(int $status): string
+    {
+        try {
+            return ErrorPage::short($status);
+        } catch (\Throwable) {
+            return 'Error ' . $status;
+        }
+    }
+
+    private static function dropOutput(): void
+    {
+        while (ob_get_level() > 0 && @ob_end_clean()) {   // false: a buffer the host does not let go of
+        }
+    }
+
     /**
      * Last resort for a Throwable nobody caught — registered by Bootstrap as
      * the process exception handler, so it covers the whole request, early
@@ -108,9 +200,10 @@ class ExceptionHandler
      * check 2026-09-22: the first setup page died with status 200). The
      * status is set here, in one place, before anything is printed.
      *
-     * `display_errors` off (production): the half-built page is dropped, the
-     * error is logged, the client gets a generic 500 without internals.
-     * `display_errors` on: message and trace, as PHP itself would show them.
+     * The client gets the plain 500 page ({@see ErrorPage::plain()}), which needs
+     * nothing that may have failed. `display_errors` off (production): the
+     * half-built page is dropped, no internals. `display_errors` on: message and
+     * trace under the page; DEBUG page requests come here too (setOwnExceptionHandler).
      * A stateless route (/api) keeps its JSON envelope (handle()).
      *
      * The operator is told by mail ({@see ErrorAlarm}, access-log.md): silent in
@@ -131,15 +224,14 @@ class ExceptionHandler
             // Drop what the request rendered so far — a half page must not go
             // out ahead of the error. Kept when displaying: in DEBUG that output
             // may be the developer's own debug() calls.
-            while (ob_get_level() > 0) {
-                ob_end_clean();
+            self::dropOutput();
+            if (headers_sent()) {
+                return;   // part of the answer (a page, a download) is out: an error page inside it helps nobody
             }
         }
 
         if (self::resolveFormatFromRequest() === 'json') {
-            if (!headers_sent()) {
-                header('Content-Type: application/json; charset=utf-8');
-            }
+            self::sendErrorHeaders('application/json');
             echo json_encode([
                 'error' => $display ? $e->getMessage() : 'Internal error.',
                 'code'  => 500,
@@ -147,15 +239,7 @@ class ExceptionHandler
             return;
         }
 
-        if (!headers_sent()) {
-            header('Content-Type: text/html; charset=utf-8');
-            SecurityHeaders::send();
-        }
-        echo '<h1>500</h1>';
-        if ($display) {
-            echo '<p>' . htmlspecialchars($e->getMessage()) . '</p>';
-            echo '<pre>' . htmlspecialchars($e->getTraceAsString()) . '</pre>';
-        }
+        self::sendHtml(static fn(): string => ErrorPage::plain(500), $display ? $e : null);
     }
 
     /**
@@ -174,14 +258,11 @@ class ExceptionHandler
         self::tellOperator(static fn() => ErrorAlarm::raiseFatal($error));
 
         // `display_errors` off: PHP printed nothing, so the body would be the
-        // half-rendered page (or empty). Same generic body as handleUncaught().
+        // half-rendered page (or empty). Same plain page as handleUncaught() — and
+        // when the fatal hit while a 404 page was being rendered, a plain 404.
         if (!ini_get('display_errors') && !headers_sent()) {
-            while (ob_get_level() > 0) {
-                ob_end_clean();
-            }
-            header('Content-Type: text/html; charset=utf-8');
-            SecurityHeaders::send();
-            echo '<h1>500</h1>';
+            self::dropOutput();
+            self::sendHtml(static fn(): string => ErrorPage::plain(self::$answering ?? 500));
         }
     }
 
@@ -197,13 +278,13 @@ class ExceptionHandler
 
     /**
      * Sets 500 on a response whose headers are still open — the one place the
-     * «request failed» status is set for uncaught errors. Also called by the
-     * DEBUG handlers (setOwnExceptionHandler), which render their own box.
+     * «request failed» status is set for uncaught errors. An error answer that is
+     * being built already (a 404 page that fails) keeps its own status.
      */
     public static function markFailed(): void
     {
         if (!headers_sent()) {
-            http_response_code(500);
+            http_response_code(self::$answering ?? 500);
         }
     }
 
@@ -218,6 +299,24 @@ class ExceptionHandler
             return $request->getMode() === RequestMode::Fetch ? 'json' : 'html';
         } catch (\Throwable) {
             return 'html';
+        }
+    }
+
+    private static function isForAsset(): bool
+    {
+        try {
+            return DI::getRequest()->isForAsset();
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    private static function isHeadRequest(): bool
+    {
+        try {
+            return DI::getRequest()->isHead();
+        } catch (\Throwable) {
+            return false;
         }
     }
 

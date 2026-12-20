@@ -125,7 +125,7 @@ function setOwnExceptionHandler()
         }
     };
     // A stateless route (/api) answers JSON whatever its mode — a server-to-server client sends
-    // no Sec-Fetch-Mode and lands in Page mode. One decision for all three callbacks below: no
+    // no Sec-Fetch-Mode and lands in Page mode. One decision for the callbacks below: no
     // HTML box on a stateless request either (DEBUG-STATELESS-001, EXT-KERNEL-05).
     $isStateless = static function (): bool {
         try {
@@ -135,7 +135,7 @@ function setOwnExceptionHandler()
         }
     };
 
-    // Gemeinsame Ausgabe-Funktion für alle Fehlerarten
+    // Gemeinsame Ausgabe-Funktion für Warnungen, Notices und Fatals
     $renderError = function($type, $message, $file, $line, $trace = null) {
         // Fehler-Typ lesbar machen
         $typeNames = [
@@ -179,20 +179,11 @@ function setOwnExceptionHandler()
     };
 
     // Exceptions abfangen
-    set_exception_handler(function(\Throwable $e) use ($renderError, $isFetch, $isStateless) {
-        // Status first, before the box is printed: without it the request went out
-        // as HTTP 200 (a user handler takes the error away from PHP's own 500).
-        \Z77\Core\Exception\ExceptionHandler::markFailed();
-
-        // A stateless route (/api) keeps its contract in DEBUG too: the JSON
-        // error envelope, never this HTML box (api-envelope-v1).
-        // Fetch mode likewise: handleUncaught() answers it as JSON (with the message in DEBUG).
-        if ($isStateless() || $isFetch()) {
-            \Z77\Core\Exception\ExceptionHandler::handleUncaught($e);
-            return;
-        }
-
-        $renderError(E_ERROR, $e->getMessage(), $e->getFile(), $e->getLine(), $e->getTraceAsString());
+    set_exception_handler(static function (\Throwable $e): void {
+        // One answer in every mode: a page request gets the plain 500 page with message and trace
+        // under it, fetch JSON with the message, a stateless route (/api) its envelope — and status
+        // 500 each time (a user handler takes the error away from PHP's own 500).
+        \Z77\Core\Exception\ExceptionHandler::handleUncaught($e);
     });
 
     // Warnungen, Notices, usw. abfangen

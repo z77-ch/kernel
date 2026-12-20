@@ -119,8 +119,24 @@ class ContentValidator extends EntityValidator
         $this->validate('title', 'Titel', $title)->notEmpty()->maxLength(120);
     }
 
+    /** @var array<int, list<string|array<string, mixed>>> */
+    private array $blockFaults = [];
+
+    /**
+     * Where the `blocks` error stands: block index ⇒ its faults, as `partials/blockEditor` takes
+     * them (`faults`). Empty when the error names no block — a validator that only adds a text
+     * to `blocks` keeps working, its text stands above the blocks.
+     *
+     * @return array<int, list<string|array<string, mixed>>>
+     */
+    public function blockFaults(): array
+    {
+        return $this->blockFaults;
+    }
+
     public function validateBlocks(mixed $blocks): void
     {
+        $this->blockFaults = [];
         // The raw editor string only tells whether the post was valid JSON (the
         // entity turns invalid JSON into []). The blocks checked are the entity's —
         // for a blueprint document that is the slot-enforced list, not the post.
@@ -137,6 +153,7 @@ class ContentValidator extends EntityValidator
         foreach (array_values($blocks) as $i => $block) {
             if (!is_array($block) || !isset($block['type']) || !is_string($block['type'])) {
                 $this->addFieldError('blocks', 'Block #' . ($i + 1) . ' hat keinen gültigen «type».');
+                $this->blockFaults[$i][] = 'Kein gültiger «type».';
                 return;
             }
             if ($this->knownTypes !== [] && !in_array($block['type'], $this->knownTypes, true)) {
@@ -144,6 +161,7 @@ class ContentValidator extends EntityValidator
                     'blocks',
                     'Unbekannter Block-Typ «' . $block['type'] . '» (erlaubt: ' . implode(', ', $this->knownTypes) . ').'
                 );
+                $this->blockFaults[$i][] = 'Unbekannter Block-Typ.';
                 return;
             }
         }
@@ -167,7 +185,10 @@ class ContentValidator extends EntityValidator
             }
             $slot    = $this->blueprint?->slot((string)($block['key'] ?? ''));
             $context = $slot !== null ? $slot['label'] : 'Block #' . ($i + 1) . ' (' . $type . ')';
-            array_push($messages, ...$checker->errors($block, $this->schemas[$type], $context));
+            foreach ($checker->faults($block, $this->schemas[$type]) as $fault) {
+                $messages[]              = $context . ': ' . $fault['text'];
+                $this->blockFaults[$i][] = $fault;
+            }
         }
 
         if ($messages !== []) {

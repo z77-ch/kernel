@@ -313,9 +313,8 @@ _Z77.core.popup = (function () {
  */
 _Z77.core.clipboard = (function () {
 
-    /* Selecting first does two jobs: it shows the user WHAT was copied, and it
-     * gives the legacy path something to work on — execCommand copies the
-     * selection, nothing else. */
+    /* Selecting first shows the user WHAT was copied, and some browsers run
+     * execCommand('copy') only while something is selected. */
     function _select(el) {
         if (typeof el.select === 'function') {
             el.focus();
@@ -334,8 +333,23 @@ _Z77.core.clipboard = (function () {
         return true;
     }
 
-    function _legacy() {
-        try { return document.execCommand('copy'); } catch (e) { return false; }
+    /* The text is handed over in the copy event itself: the content of a <button>
+     * cannot be relied on as a selection. */
+    function _legacy(text) {
+        function put(e) {
+            e.clipboardData.setData('text/plain', text);
+            e.preventDefault();
+        }
+        document.addEventListener('copy', put, true);
+        try { return document.execCommand('copy'); } catch (e) { return false; } finally {
+            document.removeEventListener('copy', put, true);
+        }
+    }
+
+    /* Only a field holds its text in `value`. A <button> has that property too — empty
+     * without the attribute — and copied nothing while the page said «Kopiert» (COPY-002). */
+    function _textOf(el) {
+        return /^(INPUT|TEXTAREA|SELECT)$/i.test(el.tagName) ? el.value : (el.textContent || '').trim();
     }
 
     function _say(ok) {
@@ -355,17 +369,18 @@ _Z77.core.clipboard = (function () {
     function copy(source) {
         if (!source) return Promise.resolve(false);
 
-        var text     = ('value' in source) ? source.value : (source.textContent || '');
-        var selected = _select(source);
+        var text = _textOf(source);
+        if (!text) { _say(false); return Promise.resolve(false); } // never empties the user's clipboard
+        _select(source);
 
         if (window.navigator.clipboard && window.isSecureContext) {
             return window.navigator.clipboard.writeText(text).then(
                 function () { _say(true); return true; },
-                function () { var ok = selected && _legacy(); _say(ok); return ok; }
+                function () { var ok = _legacy(text); _say(ok); return ok; }
             );
         }
 
-        var ok = selected && _legacy();
+        var ok = _legacy(text);
         _say(ok);
         return Promise.resolve(ok);
     }
@@ -2057,10 +2072,12 @@ _Z77.core.windows = (function () {
             e.preventDefault();
             _sendForm(form, sub);
         });
-        // ="change": a choice submits at once; a typed field waits until it loses the focus.
+        // ="change": a choice submits at once; a typed field waits until it loses the focus. A disabled
+        // field is no choice: one that waits for unsaved changes (`data-dirty-locks`) and is written by
+        // an answer (`set-value` of a selection window) must not load the window over them.
         document.addEventListener('change', function (e) {
             var el = e.target, form = el && el.form;
-            if (!form || form.getAttribute('data-window-form') !== 'change' || !of(form)) return;
+            if (!form || el.disabled || form.getAttribute('data-window-form') !== 'change' || !of(form)) return;
             if (_typed(el) && document.activeElement === el) { el._z77WindowFormDue = true; return; }
             el._z77WindowFormDue = false;
             _submitForm(form);
@@ -2264,9 +2281,10 @@ _Z77.core.help = (function () {
         return _templateIn(null);
     }
 
-    /* A field the help can be about: a form control, not one of the help window's own. */
+    /* A field the help can be about: a form control (a tree picker's field with a help key counts),
+     * not one of the help window's own. */
     function _isField(el) {
-        if (!el || !el.matches || !el.matches('input, select, textarea')) return false;
+        if (!el || !el.matches || !el.matches('input, select, textarea, summary[data-help-key]')) return false;
         if (/^(hidden|submit|button|reset|image)$/i.test(el.type || '')) return false;
         return !el.closest('[data-z77-help]');
     }
@@ -3864,6 +3882,10 @@ _Z77.core.rowHints = (function () {
  * `pick: false` (a required field: the empty value is no choice — no «all» row; the server
  * renders no ×). A <label for> of the hidden select (the form's label, «n Fehler») focuses the
  * field instead (2026-12-18, the article's «Warengruppe», the group's «Übergeordnete Gruppe»).
+ * The <summary> and the search carry the select's help key, so F1 reaches the field's section as on
+ * the select; a choice closes first and then fires `change`, so a fetch region that follows the
+ * select gives the focus back to the field (`<summary id>`); a click beside the rows keeps the focus
+ * in the popover, so Esc closes it and not the window (2026-12-20).
  * Rows are built with createElement / textContent only.
  */
 _Z77.core.treePicker = (function () {
@@ -3971,9 +3993,12 @@ _Z77.core.treePicker = (function () {
         pop.appendChild(trail);
         pop.appendChild(list);
         pop.appendChild(foot);
+        pop.tabIndex = -1;   // a click beside the rows stays in here — Esc is still the popover's
         fallback.replaceWith(pop);
         root.setAttribute('data-tree-picker-on', '');
         if (select) {
+            var helpKey = select.getAttribute('data-help-key') || select.name.replace(/\[[^\]]*\]$/, '');
+            [summary, input].forEach(function (el) { if (el) el.setAttribute('data-help-key', helpKey); });
             select.hidden = true;
             details.hidden = false;
             if (clear) clear.addEventListener('click', function () { choose(null); });
@@ -4010,8 +4035,8 @@ _Z77.core.treePicker = (function () {
             if (node && select.value !== _key(node.id)) select.value = none;
             chosen = select.value !== none ? node : null;
             show();
-            select.dispatchEvent(new Event('change', { bubbles: true }));
             close();
+            select.dispatchEvent(new Event('change', { bubbles: true }));
         }
 
         function level(key) {

@@ -8,6 +8,10 @@ use Z77\Core\Services\ModuleManager,
 
 class ControllerHandler
 {
+    /** The website's error page: `{defaultGroup}\ErrorController::notFound()` ({@see enterErrorPage()}). */
+    public const ERROR_CONTROLLER = 'error';
+    public const ERROR_METHOD     = 'notFound';
+
     private ModuleManager $moduleManager;
     private ?string $currentModule = null;
     private ?string $currentGroup = null;
@@ -120,5 +124,24 @@ class ControllerHandler
     public function lock(): void
     {
         $this->locked = true;
+    }
+
+    /**
+     * Turns the request over to a module's 404 page, after its routing failed or its action found
+     * nothing — the one step past lock(), for Z77\Core\Exception\ErrorPage only. The method has no
+     * `Action` at its end, so no URL resolves it ({@see resolveAction()}). False: the module has none.
+     */
+    public function enterErrorPage(string $module, string $group): bool
+    {
+        $this->locked = false;
+        $this->currentControllerInstance = null;
+        if ($this->resolveController($module, $group, self::ERROR_CONTROLLER) === null
+            || !method_exists((string) $this->currentControllerClassName, self::ERROR_METHOD)) {
+            return false;
+        }
+        $this->currentActionMethod = self::ERROR_METHOD;
+        $this->locked = true;
+
+        return true;
     }
 }
