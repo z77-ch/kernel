@@ -8,7 +8,8 @@ use Z77\Shared\Paging\Paging;
  * What a SELECTION WINDOW shows (listing.md «The picker», owner 2026-12-19): one page of a standard
  * list to take ONE entry from — its state, its paging, its rows and, where the window has one, the
  * quick search. Read once per request by the module's pick action ({@see read()}) and rendered by
- * `partials/listPicker`. First users: debtor's «Kunde wählen», article's «Artikel wählen».
+ * `partials/listPicker`. Users: debtor's «Kunde wählen», article's «Artikel wählen»,
+ * creditor's «Kreditor wählen».
  *
  * The module keeps what is its own: the columns (a `ListDefinition` whose first column is the slot
  * «Übernehmen»), the search object, the judgement of the posted value (never trust the row that
