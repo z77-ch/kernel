@@ -171,9 +171,14 @@
     list-style: none;
 }
 
+// Wrapping flex, not two grid columns: name and outcome share a line while both fit, else the
+// outcome takes the line below the name. As an `auto` column a long success sentence (a ZIP's
+// «{file}: 31 neue Bewegungen, Saldo stimmt …») pushed the name to nothing and ran out of the
+// window (owner 2026-12-21, UPLOAD-ROW-001).
 .z77-upload-row {
-    display: grid;
-    grid-template-columns: 1fr auto;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
     gap: 2px 10px;
     align-items: center;
     padding: 8px 10px;
@@ -184,6 +189,7 @@
 
 .z77-upload-row__name {
     min-width: 0;
+    max-width: 100%;
     overflow: hidden;
     font-size: 1rem;
     text-overflow: ellipsis;
@@ -200,13 +206,15 @@
     align-items: center;
     gap: 6px;
     min-width: 0;
+    max-width: 100%;
     font-size: 1rem;
     font-variant-numeric: tabular-nums;
-    white-space: nowrap;
+    overflow-wrap: anywhere;   // a file name in the sentence must not widen the row
 }
 
 .z77-upload-row__icon {
     display: flex;
+    flex: none;   // a circle beside a long sentence, never an oval
     align-items: center;
     justify-content: center;
     width: 1.125rem;
@@ -217,7 +225,7 @@
 }
 
 .z77-upload-row__message {
-    grid-column: 1 / -1;
+    flex: 1 0 100%;
     min-width: 0;
     font-size: 1rem;
     overflow-wrap: anywhere;   // a long file name in the reason must not widen the row
@@ -225,7 +233,7 @@
 
 // A 5px bar under the row, as wide as the row: the progress of one file.
 .z77-upload-row__progress {
-    grid-column: 1 / -1;
+    flex: 1 0 100%;
     height: 5px;
     overflow: hidden;
     border-radius: 3px;
@@ -266,7 +274,7 @@
 // queue goes on with the other files meanwhile (`data-upload-conflict="ask"`).
 .z77-upload-row__prompt {
     display: flex;
-    grid-column: 1 / -1;
+    flex: 1 0 100%;
     gap: 8px;
     align-items: center;
     font-size: 1rem;
