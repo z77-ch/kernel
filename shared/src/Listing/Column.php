@@ -27,6 +27,11 @@ namespace Z77\Shared\Listing;
  * null stays. The list computes its three track lists from the columns
  * ({@see ListDefinition::tracks()}), so a stage can never drift from them.
  *
+ * `numeric` right-aligns the column (head `.be-list__col--num`, the template's cells
+ * `.be-list__cell--num`) — ONLY for a figure one calculates with: an amount, a quantity, a
+ * count, a rate. A number that names something («Nr.», «Re-Nr.», «Kd-Nr.», a position) stays
+ * left like an account or article number (LIST-ALIGN-001, owner 2026-12-22).
+ *
  * `id` names the column for the column chooser «Spalten» (listing.md, table rule 7,
  * list-columns-bauplan): a search column's id is its key (`f_date`), a plain column may
  * be given one (`id: 'settled'` — never `f_…`, that is a search key's shape); a slot has

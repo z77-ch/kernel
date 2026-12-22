@@ -519,7 +519,7 @@ _Z77.upload = (function () {
         item.state = 'asking';
         var prompt = document.createElement('span');
         prompt.className = 'z77-upload-row__prompt';
-        prompt.appendChild(document.createTextNode(_tr('js.upload.overwriteAsk', 'Name ist vergeben — überschreiben?')));
+        prompt.appendChild(document.createTextNode(_tr('js.upload.overwriteAsk', 'Name ist vergeben. Überschreiben?')));
 
         var yes = document.createElement('button');
         yes.type = 'button';
@@ -623,8 +623,8 @@ _Z77.upload = (function () {
                 _Z77.core.flash.show('success', ok === 1 ? _tr('js.upload.flashOne', 'Datei hochgeladen') : _tr('js.upload.flashMany', '{$count} Dateien hochgeladen', { count: ok }));
             } else {
                 _Z77.core.flash.show('error', failed === 1
-                    ? '1 Datei nicht übernommen — der Grund steht bei der Datei'
-                    : failed + ' Dateien nicht übernommen — die Gründe stehen bei den Dateien');
+                    ? '1 Datei nicht übernommen, der Grund steht bei der Datei'
+                    : failed + ' Dateien nicht übernommen, die Gründe stehen bei den Dateien');
             }
         }
 

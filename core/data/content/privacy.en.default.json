@@ -9,14 +9,14 @@
             "key": "hero",
             "eyebrow": "Legal",
             "title": "Privacy policy",
-            "subline": "The sections below are an outline. Replace each with your details and have the text reviewed by an expert; empty a section that does not apply (title and paragraphs) — it is then not shown."
+            "subline": "The sections below are an outline. Replace each with your details and have the text reviewed by an expert; empty a section that does not apply (title and paragraphs). It is then not shown."
         },
         {
             "type": "text-section",
             "key": "controller",
             "title": "Controller",
             "paras": [
-                "Replace with your details: who is responsible for processing personal data — company name, address, email address for privacy requests."
+                "Replace with your details: who is responsible for processing personal data (company name, address, email address for privacy requests)."
             ]
         },
         {
@@ -48,7 +48,7 @@
             "key": "thirdParty",
             "title": "Third-party services",
             "paras": [
-                "Replace with your details: which third-party services are embedded (for example statistics, maps, fonts) — or empty the section."
+                "Replace with your details: which third-party services are embedded (for example statistics, maps, fonts), or empty the section."
             ]
         },
         {

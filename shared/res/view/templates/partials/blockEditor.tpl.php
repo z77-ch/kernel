@@ -332,7 +332,7 @@ $ceUnknownBlock = function (array $block, bool $orphan = false, array $faults = 
         . '</div>';
     return '<div class="ce-block ce-block--unknown" data-ce-block data-type="' . e($type) . '" data-ce-raw="' . e($json) . '"' . $ceInvalid($error) . $ceWrapper($error) . '>'
         . '<header class="ce-block__head">'
-        . '<span class="ce-block__type">' . e($type) . ($orphan ? ' (nicht in der Struktur — bleibt erhalten)' : ' (unbekannt)') . '</span>'
+        . '<span class="ce-block__type">' . e($type) . ($orphan ? ' (nicht in der Struktur, bleibt erhalten)' : ' (unbekannt)') . '</span>'
         . $tools . '</header>'
         . '<div class="ce-block__body">' . $ceError($error) . '<pre class="ce-block__raw">' . e((string)$json) . '</pre></div>'
         . '</div>';

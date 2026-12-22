@@ -9,7 +9,7 @@
             "key": "hero",
             "eyebrow": "Rechtliches",
             "title": "Impressum",
-            "subline": "Die Abschnitte unten sind eine Gliederung. Ersetzen Sie jeden durch Ihre Angaben; einen Abschnitt, der nicht zutrifft, leeren Sie (Titel und Absätze) — er wird dann nicht angezeigt."
+            "subline": "Die Abschnitte unten sind eine Gliederung. Ersetzen Sie jeden durch Ihre Angaben; einen Abschnitt, der nicht zutrifft, leeren Sie (Titel und Absätze). Er wird dann nicht angezeigt."
         },
         {
             "type": "text-section",
@@ -40,7 +40,7 @@
             "key": "vat",
             "title": "Mehrwertsteuernummer",
             "paras": [
-                "Durch Ihre Angaben ersetzen: Mehrwertsteuernummer — oder den Abschnitt leeren, wenn sie nicht zutrifft."
+                "Durch Ihre Angaben ersetzen: Mehrwertsteuernummer, oder den Abschnitt leeren, wenn sie nicht zutrifft."
             ]
         },
         {

@@ -367,7 +367,7 @@ final class MmdbReader
         $at         = strrpos($tail, self::MAGIC);
 
         if ($at === false) {
-            throw new \RuntimeException("MMDB ohne Kennung — keine MaxMind-Datei? {$this->file}");
+            throw new \RuntimeException("MMDB ohne Kennung (keine MaxMind-Datei?): {$this->file}");
         }
 
         $start = $size - $tailLength + $at + strlen(self::MAGIC);

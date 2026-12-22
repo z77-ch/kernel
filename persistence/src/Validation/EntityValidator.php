@@ -55,7 +55,7 @@ abstract class EntityValidator
     final public function guardStoredState(string $submittedHash): void
     {
         if ($submittedHash === '' || EntityStateHash::of($this->entity) !== $submittedHash) {
-            $this->stateConflict = 'Der Eintrag wurde inzwischen geändert — neu laden und Änderung erneut anbringen.';
+            $this->stateConflict = 'Der Eintrag wurde inzwischen geändert. Neu laden und Änderung erneut anbringen.';
         }
     }
 

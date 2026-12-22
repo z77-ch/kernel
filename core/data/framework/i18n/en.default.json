@@ -29,7 +29,7 @@
     "form.error.email": "{$label} is not in a valid format",
     "form.error.accepted": "Please confirm: {$label}",
     "form.error.option": "Please choose a valid option",
-    "form.error.csrf": "Your session has expired — please reload the page and send the form again.",
+    "form.error.csrf": "Your session has expired. Please reload the page and send the form again.",
     "form.error.send": "An error occurred while sending. Please try again later.",
     "form.error.check": "Please check the fields marked in red.",
     "form.flash.sent": "Your request has been sent.",
@@ -37,5 +37,5 @@
     "js.requestFailed": "Request failed",
     "js.scriptLoadError": "Script could not be loaded",
     "js.copied": "Copied",
-    "js.copyFailed": "Copying not possible — please copy by hand"
+    "js.copyFailed": "Copying not possible, please copy by hand"
 }

@@ -101,7 +101,7 @@ $filterId    = (string) ($filter['id'] ?? 'post-confirm-' . ($filter['name'] ?? 
             <strong><?= e((string) ($errorsTitle ?? 'Verbuchen gesperrt:')) ?></strong>
             <ul class="be-modal__alert-list">
                 <?php foreach ($errors as $error): $url = (string) ($error['url'] ?? ''); $label = (string) ($error['label'] ?? ''); ?>
-                <li><?php if ($url !== '' && $label !== ''): ?><a href="<?= e($url) ?>" data-window-open="<?= e($url) ?>"><?= e($label) ?></a> — <?php elseif ($label !== ''): ?><?= e($label) ?> — <?php endif; ?><?= e((string) $error['reason']) ?></li>
+                <li><?php if ($url !== '' && $label !== ''): ?><a href="<?= e($url) ?>" data-window-open="<?= e($url) ?>"><?= e($label) ?></a>: <?php elseif ($label !== ''): ?><?= e($label) ?>: <?php endif; ?><?= e((string) $error['reason']) ?></li>
                 <?php endforeach; ?>
             </ul>
         </div>

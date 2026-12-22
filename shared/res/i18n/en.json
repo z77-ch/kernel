@@ -19,7 +19,7 @@
     "js.upload.done": "uploaded",
     "js.upload.skipped": "skipped (already there)",
     "js.upload.nameTaken": "Name already taken",
-    "js.upload.overwriteAsk": "Name already taken — overwrite?",
+    "js.upload.overwriteAsk": "Name already taken. Overwrite?",
     "js.upload.yes": "Yes",
     "js.upload.no": "No",
     "js.upload.kept": "kept, nothing changed",

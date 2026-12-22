@@ -27,6 +27,14 @@ use Z77\Core\DI,
  *
  * One help per answer: a second attach replaces the first — the controller decides.
  *
+ * A CONFIRM page or window without a help of its own shows the help of the screen it comes from
+ * (owner 2026-12-22, HELP-INHERIT-001): its action calls {@see inherit()} with that screen's help —
+ * the same template, context and title, no second text to maintain. Opt-in, per confirm:
+ *
+ *   $this->help->inherit('Backend/DunningController/list.help', self::NS, [], 'Hilfe: Mahnungen');
+ *
+ * The confirm's WARNING stays on the page (backend-screen.md §5); only explanations are inherited.
+ *
  * Every help template is also a topic of the backend KI-Assistent (ADR-055): the knowledge
  * index ({@see \Z77\Core\Kibot\HelpKnowledge}) names each template by {@see topicIdFor()},
  * and the transport block carries the same id as `data-help-topic`, so the assistant knows
@@ -52,7 +60,28 @@ class HelpService
 
     public function attach(string $path, string $nameSpace, array $context = [], string $title = '', bool $toolbar = false): void
     {
-        $this->attached = ['path' => $path, 'nameSpace' => $nameSpace, 'context' => $context, 'title' => $title, 'toolbar' => $toolbar];
+        $this->attached = ['path' => $path, 'nameSpace' => $nameSpace, 'context' => $context, 'title' => $title, 'toolbar' => $toolbar, 'inherited' => false];
+    }
+
+    /**
+     * HELP-INHERIT-001: the help of the screen the confirm comes from, given as that screen attaches
+     * it. Unlike {@see attach()}: a help the answer attached itself is kept (the confirm's own help
+     * wins, in either order — a later attach() replaces this one); the trigger never stands in a list
+     * toolbar (a confirm has none — the window's title bar or the top bar); the transport block says
+     * `data-help-inherited`. The topic id stays the origin's, so the KI-Assistent answers from it.
+     */
+    public function inherit(string $path, string $nameSpace, array $context = [], string $title = ''): void
+    {
+        if ($this->attached !== null && !$this->attached['inherited']) {
+            return;
+        }
+        $this->attached = ['path' => $path, 'nameSpace' => $nameSpace, 'context' => $context, 'title' => $title, 'toolbar' => false, 'inherited' => true];
+    }
+
+    /** Whether the attached help is the one of the screen the confirm comes from (HELP-INHERIT-001). */
+    public function isInherited(): bool
+    {
+        return $this->attached['inherited'] ?? false;
     }
 
     public function has(): bool
@@ -133,7 +162,7 @@ class HelpService
             : ' data-help-edit="' . htmlspecialchars($this->editUrl . '?topic=' . rawurlencode($topic), ENT_QUOTES) . '"';
 
         return '<template data-help data-help-title="' . htmlspecialchars($this->attached['title'], ENT_QUOTES)
-            . '" data-help-topic="' . htmlspecialchars($topic, ENT_QUOTES) . '"' . $edit . '>'
+            . '" data-help-topic="' . htmlspecialchars($topic, ENT_QUOTES) . '"' . ($this->attached['inherited'] ? ' data-help-inherited' : '') . $edit . '>'
             . $html . $this->additionHtml($topic) . '</template>';
     }
 }

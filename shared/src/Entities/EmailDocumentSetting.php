@@ -14,7 +14,7 @@ use Z77\Shared\Traits\ArrayMappable;
  * «Zurücksetzen» deletes it and the declaration applies again; switched off it
  * is kept but dormant.
  *
- *   subjects = { "de": "Rechnung {nummer} — {absender}", "en": "Invoice {nummer} — {absender}" }
+ *   subjects = { "de": "Rechnung {nummer} · {absender}", "en": "Invoice {nummer} · {absender}" }
  *   facts    = { "de": "Rechnung {nummer} · {betrag} · zahlbar bis {faellig}", "en": "…" }
  *   bodies   = { "de": "{briefanrede}\n\n…", "en": "…" }
  *

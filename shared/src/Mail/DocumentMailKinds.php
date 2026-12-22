@@ -23,7 +23,7 @@ use Z77\Core\Services\ModuleManager;
  * 'documentMails' => [
  *     'invoice' => [
  *         'label'        => 'Rechnung',
- *         'subject'      => ['de' => 'Rechnung {nummer} — {absender}', 'en' => 'Invoice {nummer} — {absender}'],
+ *         'subject'      => ['de' => 'Rechnung {nummer} · {absender}', 'en' => 'Invoice {nummer} · {absender}'],
  *         'facts'        => ['de' => 'Rechnung {nummer} · {betrag} · zahlbar bis {faellig}', 'en' => '…'],
  *         'body'         => ['de' => "{briefanrede}\n\n…", 'en' => "{briefanrede}\n\n…"],
  *         'placeholders' => ['nummer' => 'Belegnummer', …],

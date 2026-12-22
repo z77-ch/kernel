@@ -75,7 +75,7 @@ final class AccessAlarm
             $service->send((new EmailMessage())
                 ->to($to)
                 ->language('de')
-                ->subject($subject . ($label !== '' ? ' — ' . $label : ''))
+                ->subject($subject . ($label !== '' ? ': ' . $label : ''))
                 ->template('emails/accessAlarm', 'Z77\\Shared', $context + ['installation' => $label]));
         });
     }

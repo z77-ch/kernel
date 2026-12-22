@@ -76,14 +76,14 @@ final class GeoIpUpdateJob implements Job
             // Not a failure: an installation may deliberately run without a
             // country map. Saying so once per pass is the whole report.
             return JobResult::done(
-                'kein Lizenzschluessel (config/client/geoip.inc.php oder GeoIP.conf) — Datenbank bleibt, wie sie ist'
+                'kein Lizenzschluessel (config/client/geoip.inc.php oder GeoIP.conf), Datenbank bleibt, wie sie ist'
             );
         }
 
         $ageDays = $this->localAgeDays();
         if (!$force && $ageDays !== null && $ageDays < $maxAge) {
             return JobResult::done(sprintf(
-                'Datenbank ist %d Tage alt (Grenze %d) — nichts zu holen',
+                'Datenbank ist %d Tage alt (Grenze %d), nichts zu holen',
                 $ageDays,
                 $maxAge
             ));
@@ -93,13 +93,13 @@ final class GeoIpUpdateJob implements Job
         $context->log("Abruf faellig: {$reason}");
 
         if ($dryRun) {
-            return JobResult::done("Probelauf — {$reason}, es wuerde {$edition} geholt werden");
+            return JobResult::done("Probelauf: {$reason}, es wuerde {$edition} geholt werden");
         }
 
         // The transfer cannot be sliced, so it needs room in THIS pass rather
         // than being started and abandoned halfway.
         if (!$context->hasTimeLeft(30)) {
-            return JobResult::again(null, 0, 'zu wenig Zeit im Durchgang — Abruf folgt im naechsten');
+            return JobResult::again(null, 0, 'zu wenig Zeit im Durchgang, Abruf folgt im naechsten');
         }
 
         return $this->fetchAndInstall($edition, $key, $context);
@@ -112,7 +112,7 @@ final class GeoIpUpdateJob implements Job
     private function fetchAndInstall(string $edition, string $key, JobContext $context): JobResult
     {
         if (!function_exists('curl_init')) {
-            return JobResult::failed('curl fehlt — Abruf nicht moeglich');
+            return JobResult::failed('curl fehlt, Abruf nicht moeglich');
         }
 
         $dir = $this->directory();
@@ -244,7 +244,7 @@ final class GeoIpUpdateJob implements Job
             return null;
         }
         if ($http === 401 || $http === 403) {
-            $error = "Lizenzschluessel abgelehnt (HTTP {$http}) — vorhandene Datenbank bleibt in Gebrauch";
+            $error = "Lizenzschluessel abgelehnt (HTTP {$http}), vorhandene Datenbank bleibt in Gebrauch";
 
             return null;
         }
@@ -254,7 +254,7 @@ final class GeoIpUpdateJob implements Job
             return null;
         }
         if (strlen($raw) > self::MAX_DOWNLOAD_BYTES) {
-            $error = 'Antwort unplausibel gross — abgebrochen';
+            $error = 'Antwort unplausibel gross, abgebrochen';
 
             return null;
         }

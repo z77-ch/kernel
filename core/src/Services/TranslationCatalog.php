@@ -116,7 +116,7 @@ class TranslationCatalog
     {
         $key = trim($key);
         if (!preg_match(self::UI_KEY_PATTERN, $key)) {
-            return ['Ungültiger Schlüssel «' . $key . '» — erwartet wird ein Namespace wie «nav.home».'];
+            return ['Ungültiger Schlüssel «' . $key . '». Erwartet wird ein Namespace wie «nav.home».'];
         }
         // A `…Html` key is printed raw (translation.md rules): its markup is developer
         // territory — package or override code, never a runtime override written here
@@ -250,7 +250,7 @@ class TranslationCatalog
     {
         $canonical = trim($canonical);
         if (!preg_match(self::SLUG_PATTERN, $canonical)) {
-            return ['Ungültiger kanonischer Slug «' . $canonical . '» — nur Kleinbuchstaben, Ziffern und Bindestriche.'];
+            return ['Ungültiger kanonischer Slug «' . $canonical . '»: nur Kleinbuchstaben, Ziffern und Bindestriche.'];
         }
 
         $rename = $originalCanonical !== null && $originalCanonical !== '' && $originalCanonical !== $canonical;
@@ -273,7 +273,7 @@ class TranslationCatalog
                     unset($table[$canonical]);
                 } else {
                     if (!preg_match(self::SLUG_PATTERN, $value)) {
-                        $errors[] = $lang . ': ungültiger Slug «' . $value . '» — nur Kleinbuchstaben, Ziffern und Bindestriche.';
+                        $errors[] = $lang . ': ungültiger Slug «' . $value . '»: nur Kleinbuchstaben, Ziffern und Bindestriche.';
                         continue;
                     }
                     $table[$canonical] = $value;

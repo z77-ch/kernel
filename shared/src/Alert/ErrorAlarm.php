@@ -102,7 +102,7 @@ final class ErrorAlarm
             $service->send((new EmailMessage())
                 ->to($to)
                 ->language('de')
-                ->subject('Fehler 500' . ($label !== '' ? ' — ' . $label : ''))
+                ->subject('Fehler 500' . ($label !== '' ? ': ' . $label : ''))
                 ->template('emails/errorAlarm', 'Z77\\Shared', $context + ['installation' => $label]));
         } finally {
             self::$running = false;

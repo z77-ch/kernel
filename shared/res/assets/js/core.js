@@ -357,7 +357,7 @@ _Z77.core.clipboard = (function () {
             _Z77.core.flash.show('success', _Z77.core.i18n.t('js.copied', 'Kopiert'));
             return;
         }
-        _Z77.core.flash.show('error', _Z77.core.i18n.t('js.copyFailed', 'Kopieren nicht möglich — bitte von Hand kopieren'));
+        _Z77.core.flash.show('error', _Z77.core.i18n.t('js.copyFailed', 'Kopieren nicht möglich, bitte von Hand kopieren'));
     }
 
     /**

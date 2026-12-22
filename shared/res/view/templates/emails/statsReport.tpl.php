@@ -19,7 +19,7 @@
 <p style="margin:0 0 20px;color:#666666;"><?= e($siteName) ?></p>
 
 <?php if (!empty($report['startsLate']) && $report['countedFrom'] !== null): ?>
-<p style="margin:0 0 16px;">Gezählt ab <?= e(date('j.n.Y', strtotime($report['countedFrom']))) ?> — der Monat ist darum nicht vollständig.</p>
+<p style="margin:0 0 16px;">Gezählt ab <?= e(date('j.n.Y', strtotime($report['countedFrom']))) ?>, der Monat ist darum nicht vollständig.</p>
 <?php endif; ?>
 
 <table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 24px;">
@@ -31,7 +31,7 @@
     <?php endforeach; ?>
 </table>
 
-<p style="margin:0 0 8px;">Der ganze Bericht — Seiten, Herkunft, Geräte und was die Besucher angeklickt haben:</p>
+<p style="margin:0 0 8px;">Der ganze Bericht (Seiten, Herkunft, Geräte und was die Besucher angeklickt haben):</p>
 <p style="margin:0 0 24px;"><a href="<?= e($url) ?>" style="color:#1a5fb4;font-weight:bold;"><?= e($url) ?></a></p>
 
-<p style="margin:0;color:#666666;font-size:12px;">Der Link ist bis <?= e(date('j.n.Y', $expiresAt)) ?> gültig und öffnet den Bericht ohne Anmeldung — wer ihn hat, sieht den Bericht.</p>
+<p style="margin:0;color:#666666;font-size:12px;">Der Link ist bis <?= e(date('j.n.Y', $expiresAt)) ?> gültig und öffnet den Bericht ohne Anmeldung. Wer ihn hat, sieht den Bericht.</p>

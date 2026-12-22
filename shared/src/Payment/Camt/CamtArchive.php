@@ -54,7 +54,7 @@ final class CamtArchive
                 }
                 $size = (int) $stat['size'];
                 if (count($files) >= self::MAX_ENTRIES) {
-                    throw new CamtFormatException(CamtFormatException::ARCHIVE, 'Die ZIP-Datei enthält mehr als ' . self::MAX_ENTRIES . ' XML-Dateien — bitte aufteilen.');
+                    throw new CamtFormatException(CamtFormatException::ARCHIVE, 'Die ZIP-Datei enthält mehr als ' . self::MAX_ENTRIES . ' XML-Dateien. Bitte aufteilen.');
                 }
                 if ($size > self::MAX_ENTRY_BYTES || $total + $size > self::MAX_TOTAL_BYTES) {
                     throw new CamtFormatException(CamtFormatException::ARCHIVE, $base . ' in der ZIP-Datei ist zu gross.');

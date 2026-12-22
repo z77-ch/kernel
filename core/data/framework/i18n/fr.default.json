@@ -29,7 +29,7 @@
     "form.error.email": "{$label} n'a pas un format valide",
     "form.error.accepted": "Merci de confirmer : {$label}",
     "form.error.option": "Merci de choisir une option valide",
-    "form.error.csrf": "Votre session a expiré — merci de recharger la page et d'envoyer à nouveau le formulaire.",
+    "form.error.csrf": "Votre session a expiré. Merci de recharger la page et d'envoyer à nouveau le formulaire.",
     "form.error.send": "Une erreur est survenue lors de l'envoi. Merci de réessayer plus tard.",
     "form.error.check": "Merci de vérifier les champs marqués en rouge.",
     "form.flash.sent": "Votre demande a été envoyée.",
@@ -37,5 +37,5 @@
     "js.requestFailed": "La requête a échoué",
     "js.scriptLoadError": "Le script n'a pas pu être chargé",
     "js.copied": "Copié",
-    "js.copyFailed": "Copie impossible — merci de copier à la main"
+    "js.copyFailed": "Copie impossible, merci de copier à la main"
 }

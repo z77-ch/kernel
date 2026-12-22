@@ -19,7 +19,7 @@
     "js.upload.done": "hochgeladen",
     "js.upload.skipped": "übersprungen (vorhanden)",
     "js.upload.nameTaken": "Name ist vergeben",
-    "js.upload.overwriteAsk": "Name ist vergeben — überschreiben?",
+    "js.upload.overwriteAsk": "Name ist vergeben. Überschreiben?",
     "js.upload.yes": "Ja",
     "js.upload.no": "Nein",
     "js.upload.kept": "behalten, nichts geändert",

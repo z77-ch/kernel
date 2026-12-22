@@ -10,14 +10,14 @@
 <p>So suchst du in einer Liste nach einem Namen, Datum oder Betrag, sortierst nach einer Spalte, setzt die Suche zurück, wählst deine Spalten und blätterst. Gilt für alle Listen im Backend (Rechnungen, Aufträge, Belege, Kontakte …).</p>
 
 <h4>In einer Spalte suchen</h4>
-<p>Klicke in der Liste auf einen Wert der Spalte, in der du suchen willst. Es öffnet sich ein kleines Fenster «… suchen»: Suchbegriff eingeben, Enter oder «Suchen». Die Liste zeigt dann nur noch die passenden Zeilen; der Suchbegriff steht neben dem Spaltentitel — ein Klick darauf öffnet die Suche wieder. Esc oder ein Klick daneben schliesst das Fenster ohne Suche.</p>
+<p>Klicke in der Liste auf einen Wert der Spalte, in der du suchen willst. Es öffnet sich ein kleines Fenster «… suchen»: Suchbegriff eingeben, Enter oder «Suchen». Die Liste zeigt dann nur noch die passenden Zeilen; der Suchbegriff steht neben dem Spaltentitel. Ein Klick darauf öffnet die Suche wieder. Esc oder ein Klick daneben schliesst das Fenster ohne Suche.</p>
 <ul>
     <li>Suchst du in mehreren Spalten, gelten alle Bedingungen zusammen.</li>
     <li>Text: findet jede Zeile, die den Begriff enthält.</li>
     <li>Datum: «15.11.2026» (ein Tag), «11.2026» (ein Monat) oder «2026» (ein Jahr).</li>
-    <li>Betrag: «1'250.50», «1250,5» oder «-30» — der Betrag muss genau stimmen.</li>
+    <li>Betrag: «1'250.50», «1250,5» oder «-30». Der Betrag muss genau stimmen.</li>
     <li>Nummer: nur Ziffern.</li>
-    <li>Kann das System den Begriff nicht lesen (z. B. «31.02.2026»), steht er neben dem Spaltentitel rot unterstrichen und die Suche wird ignoriert — nichts wird geraten.</li>
+    <li>Kann das System den Begriff nicht lesen (z. B. «31.02.2026»), steht er neben dem Spaltentitel rot unterstrichen und die Suche wird ignoriert. Nichts wird geraten.</li>
 </ul>
 <p>Nicht jede Spalte lässt sich durchsuchen; dort passiert beim Klick nichts.</p>
 <p>Das gilt auch in den Fenstern zum Auswählen («Kunde wählen», «Artikel wählen»): Ein Klick in die Liste sucht. Übernommen wird eine Zeile nur mit dem Häkchen <strong>Übernehmen</strong> ganz links.</p>
@@ -31,10 +31,10 @@
 <h4>Spalten wählen</h4>
 <p>Links im Kopf der Liste steht «Spalten ▾». Ein Klick öffnet alle Spalten der Liste: Häkchen setzen oder entfernen, dann «Übernehmen». Die Liste zeigt danach genau die angehakten Spalten. Die Auswahl gilt nur für dich und nur für diese Liste; sie ist bei deinem Benutzer gespeichert und gilt auf jedem Computer.</p>
 <ul>
-    <li>Ausgegraute Spalten (die Nummer eines Belegs, der Name) bleiben immer sichtbar — sie bezeichnen die Zeile. Auch die Felder vorne in der Zeile (Auswahl, Aktiv, Aktionen) bleiben immer.</li>
+    <li>Ausgegraute Spalten (die Nummer eines Belegs, der Name) bleiben immer sichtbar. Sie bezeichnen die Zeile. Auch die Felder vorne in der Zeile (Auswahl, Aktiv, Aktionen) bleiben immer.</li>
     <li>Ohne eigene Auswahl blendet ein schmales Fenster Spalten aus, die weniger wichtigen zuerst. Mit eigener Auswahl fällt auf dem Computer nichts weg: Ist die Liste breiter als das Fenster, lässt sie sich seitlich verschieben. Nur auf dem Handy fallen weiterhin Spalten weg.</li>
     <li>Schon «Übernehmen» ohne Änderung speichert eine Auswahl: alle Spalten, nichts wird mehr ausgeblendet.</li>
-    <li>Blendest du eine Spalte aus, in der du gesucht oder nach der du sortiert hast, endet diese Suche oder Sortierung — eine Suche ist nie versteckt. Zeigst du die Spalte wieder, kommt die Suche nicht zurück.</li>
+    <li>Blendest du eine Spalte aus, in der du gesucht oder nach der du sortiert hast, endet diese Suche oder Sortierung. Eine Suche ist nie versteckt. Zeigst du die Spalte wieder, kommt die Suche nicht zurück.</li>
     <li>Solange deine Auswahl Spalten ausblendet, zeigt der Knopf es an, z.B. «Spalten (9 von 11)».</li>
     <li>«Standard wiederherstellen» löscht deine Auswahl: wieder alle Spalten, und ein schmales Fenster blendet wieder aus.</li>
     <li>Hat eine Liste Reiter (z.B. «Offen», «Alle»), gilt die Auswahl für alle Reiter.</li>

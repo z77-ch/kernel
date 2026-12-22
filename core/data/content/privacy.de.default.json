@@ -9,14 +9,14 @@
             "key": "hero",
             "eyebrow": "Rechtliches",
             "title": "Datenschutzerklärung",
-            "subline": "Die Abschnitte unten sind eine Gliederung. Ersetzen Sie jeden durch Ihre Angaben und lassen Sie den Text fachlich prüfen; einen Abschnitt, der nicht zutrifft, leeren Sie (Titel und Absätze) — er wird dann nicht angezeigt."
+            "subline": "Die Abschnitte unten sind eine Gliederung. Ersetzen Sie jeden durch Ihre Angaben und lassen Sie den Text fachlich prüfen; einen Abschnitt, der nicht zutrifft, leeren Sie (Titel und Absätze). Er wird dann nicht angezeigt."
         },
         {
             "type": "text-section",
             "key": "controller",
             "title": "Verantwortliche Stelle",
             "paras": [
-                "Durch Ihre Angaben ersetzen: wer für die Bearbeitung der Personendaten verantwortlich ist — Firmenname, Adresse, E-Mail-Adresse für Anfragen zum Datenschutz."
+                "Durch Ihre Angaben ersetzen: wer für die Bearbeitung der Personendaten verantwortlich ist (Firmenname, Adresse, E-Mail-Adresse für Anfragen zum Datenschutz)."
             ]
         },
         {
@@ -48,7 +48,7 @@
             "key": "thirdParty",
             "title": "Dienste Dritter",
             "paras": [
-                "Durch Ihre Angaben ersetzen: welche Dienste Dritter eingebunden sind (zum Beispiel Statistik, Karten, Schriften) — oder den Abschnitt leeren."
+                "Durch Ihre Angaben ersetzen: welche Dienste Dritter eingebunden sind (zum Beispiel Statistik, Karten, Schriften), oder den Abschnitt leeren."
             ]
         },
         {

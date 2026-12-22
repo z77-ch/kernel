@@ -29,7 +29,7 @@
     "form.error.email": "{$label} hat ein ungültiges Format",
     "form.error.accepted": "Bitte bestätigen Sie: {$label}",
     "form.error.option": "Bitte wählen Sie eine gültige Option",
-    "form.error.csrf": "Ihre Sitzung ist abgelaufen — bitte laden Sie die Seite neu und senden Sie das Formular erneut.",
+    "form.error.csrf": "Ihre Sitzung ist abgelaufen. Bitte laden Sie die Seite neu und senden Sie das Formular erneut.",
     "form.error.send": "Beim Versand ist ein Fehler aufgetreten. Bitte versuchen Sie es später erneut.",
     "form.error.check": "Bitte prüfen Sie die rot markierten Felder.",
     "form.flash.sent": "Ihre Anfrage wurde verschickt.",
@@ -37,5 +37,5 @@
     "js.requestFailed": "Anfrage fehlgeschlagen",
     "js.scriptLoadError": "Script konnte nicht geladen werden",
     "js.copied": "Kopiert",
-    "js.copyFailed": "Kopieren nicht möglich — bitte von Hand kopieren"
+    "js.copyFailed": "Kopieren nicht möglich, bitte von Hand kopieren"
 }

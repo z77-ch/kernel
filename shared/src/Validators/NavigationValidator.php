@@ -137,7 +137,7 @@ class NavigationValidator extends EntityValidator
             return;
         }
         if ($target->getRef() !== null) {
-            $this->addFieldError('ref', 'Ziel-Eintrag «' . $target->getName() . '» ist selbst ein Verweis — Ketten sind nicht erlaubt.');
+            $this->addFieldError('ref', 'Ziel-Eintrag «' . $target->getName() . '» ist selbst ein Verweis. Ketten sind nicht erlaubt.');
         }
     }
 

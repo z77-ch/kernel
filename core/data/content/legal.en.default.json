@@ -9,7 +9,7 @@
             "key": "hero",
             "eyebrow": "Legal",
             "title": "Legal notice",
-            "subline": "The sections below are an outline. Replace each with your details; empty a section that does not apply (title and paragraphs) — it is then not shown."
+            "subline": "The sections below are an outline. Replace each with your details; empty a section that does not apply (title and paragraphs). It is then not shown."
         },
         {
             "type": "text-section",
@@ -40,7 +40,7 @@
             "key": "vat",
             "title": "VAT number",
             "paras": [
-                "Replace with your details: VAT number — or empty the section if it does not apply."
+                "Replace with your details: VAT number, or empty the section if it does not apply."
             ]
         },
         {

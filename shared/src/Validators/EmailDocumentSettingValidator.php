@@ -36,7 +36,7 @@ class EmailDocumentSettingValidator extends EntityValidator
     {
         $subjects = is_array($subjects) ? $subjects : [];
         if (trim((string) ($subjects[DocumentMailKinds::FALLBACK_LANGUAGE] ?? '')) === '') {
-            $this->addFieldError('subjects', 'Betreff (Deutsch) ist erforderlich — andere Sprachen fallen darauf zurück');
+            $this->addFieldError('subjects', 'Betreff (Deutsch) ist erforderlich, andere Sprachen fallen darauf zurück');
             return;
         }
         foreach ($subjects as $language => $subject) {
@@ -56,7 +56,7 @@ class EmailDocumentSettingValidator extends EntityValidator
     {
         $bodies = is_array($bodies) ? $bodies : [];
         if (trim((string) ($bodies[DocumentMailKinds::FALLBACK_LANGUAGE] ?? '')) === '') {
-            $this->addFieldError('bodies', 'Text (Deutsch) ist erforderlich — andere Sprachen fallen darauf zurück');
+            $this->addFieldError('bodies', 'Text (Deutsch) ist erforderlich, andere Sprachen fallen darauf zurück');
             return;
         }
         foreach ($bodies as $language => $body) {
@@ -72,7 +72,7 @@ class EmailDocumentSettingValidator extends EntityValidator
         foreach (is_array($facts) ? $facts : [] as $language => $line) {
             $line = (string) $line;
             if (preg_match('/[\r\n]/', $line) === 1) {
-                $this->addFieldError('facts', 'Faktenzeile (' . $this->name((string) $language) . ') ist eine Zeile — ohne Zeilenumbruch');
+                $this->addFieldError('facts', 'Faktenzeile (' . $this->name((string) $language) . ') ist eine Zeile, ohne Zeilenumbruch');
                 return;
             }
             if (mb_strlen(trim($line)) > self::FACTS_LENGTH) {
