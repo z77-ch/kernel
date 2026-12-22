@@ -59,7 +59,7 @@ $return = $action . ($query !== '' ? '?' . $query : '');
 $pop    = $definition->id . '-columns';
 ?>
 <div class="be-list__columns">
-    <button type="button" class="be-list__columns-button" popovertarget="<?= e($pop) ?>" title="Spalten wählen"><?= $shown < count($titled) ? 'Spalten (' . $shown . ' von ' . count($titled) . ')' : 'Spalten' ?> <span aria-hidden="true">▾</span></button>
+    <button type="button" class="be-list__columns-button" popovertarget="<?= e($pop) ?>" title="Spalten wählen"><?= $shown < count($titled) ? 'Spalten (' . $shown . ' von ' . count($titled) . ')' : 'Spalten' ?> <span class="be-caret" aria-hidden="true"></span></button>
     <div class="be-list__columns-pop" id="<?= e($pop) ?>" popover role="dialog" aria-labelledby="<?= e($pop) ?>-title">
         <form method="post" action="<?= e(ColumnChoice::ENDPOINT) ?>">
             <?= $this->partial('partials/csrfField', [], 'Z77\Shared') ?>

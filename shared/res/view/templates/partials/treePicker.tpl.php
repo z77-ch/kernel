@@ -136,7 +136,7 @@ $valueHtml = static function () use ($current, $allLabel, $up, $path): string {
     <details class="be-tree-picker__details" hidden>
         <summary class="be-tree-picker__field"<?= $path !== [] ? ' title="' . e(implode(' › ', $path)) . '"' : '' ?> id="<?= e($id) ?>-field">
             <span class="be-tree-picker__value"><?= raw($valueHtml()) ?></span>
-            <span class="be-tree-picker__caret" aria-hidden="true">▼</span>
+            <span class="be-caret" aria-hidden="true"></span>
         </summary>
         <div class="be-tree-picker__panel be-tree-picker__fallback" aria-label="<?= e($label) ?>" data-tree-picker-fallback></div>
     </details>
@@ -157,7 +157,7 @@ $valueHtml = static function () use ($current, $allLabel, $up, $path): string {
         <summary class="be-tree-picker__field"<?= $path !== [] ? ' title="' . e(implode(' › ', $path)) . '"' : '' ?>>
             <span class="be-tree-picker__label"><?= e($label) ?></span>
             <span class="be-tree-picker__value"><?= raw($valueHtml()) ?></span>
-            <span class="be-tree-picker__caret" aria-hidden="true">▼</span>
+            <span class="be-caret" aria-hidden="true"></span>
         </summary>
         <nav class="be-tree-picker__panel be-tree-picker__fallback" aria-label="<?= e($label) ?>" data-tree-picker-fallback>
             <a class="be-tree-picker__link" href="<?= e($href(null)) ?>" data-fetch-region-link<?= $current === null ? ' aria-current="true"' : '' ?>><?= e($allLabel) ?></a>

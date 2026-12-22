@@ -3480,6 +3480,16 @@ _Z77.core.balance = (function () {
  *       [data-sum-rate]           the VAT rate in percent: `data-rate` of the selected <option> of
  *                                 a select, else of the element itself; none = no VAT
  *       [data-sum-amount]         the line amount (textContent), empty while a value is no number
+ *       [data-sum-group]          the row is a GROUP head (owner 2026-12-22) when it is not indented —
+ *                                 on an <option> only while it is selected (the invoice editor's type).
+ *                                 It counts no amount; the indented rows after it are its lines
+ *       [data-sum-title]          the head's text: its first line is the group's title
+ *     template[data-sum-group-template]  the closing row of a group: every [data-sum-group-total]
+ *                                 in the scope is removed and a clone inserted after the last line of
+ *                                 each group that has lines; its [data-sum-group-title] and
+ *                                 [data-sum-group-amount] get the title and the lines' sum (no VAT, no
+ *                                 rounding). The word «Total» is the template's. Without the template
+ *                                 the server's rows stay as rendered
  *     [data-sum-net] [data-sum-gross]  the totals (textContent)
  *     [data-sum-taxes]            emptied and refilled with clones of its
  *       template[data-sum-tax]    whose [data-sum-tax-rate] [data-sum-tax-base] [data-sum-tax-amount]
@@ -3513,11 +3523,38 @@ _Z77.core.sums = (function () {
         scope.querySelectorAll(selector).forEach(function (el) { el.textContent = text; });
     }
 
+    /* The closing row of each group with lines, after its last line (the old ones removed first). */
+    function _groups(scope, groups) {
+        var tpl = scope.querySelector('template[data-sum-group-template]');
+        if (!tpl || !tpl.content.firstElementChild) return;
+        scope.querySelectorAll('[data-sum-group-total]').forEach(function (el) { el.parentNode.removeChild(el); });
+        groups.forEach(function (g) {
+            if (!g.last) return;
+            var field = g.head.querySelector('[data-sum-title]');
+            var el = tpl.content.firstElementChild.cloneNode(true);
+            _set(el, '[data-sum-group-title]', field ? String(field.value || '').split(/\r?\n/)[0].trim() : '');
+            _set(el, '[data-sum-group-amount]', _fmt(g.sum));
+            g.last.parentNode.insertBefore(el, g.last.nextSibling);
+        });
+    }
+
     function update(scope) {
         var modeField = scope.querySelector('[data-sum-mode]');
         var gross = !!(modeField && modeField.value === 'gross');
-        var rates = [], sums = {};
+        var rates = [], sums = {}, groups = [], group = null;
         scope.querySelectorAll('[data-row]').forEach(function (row) {
+            var indent = row.querySelector('[data-row-indent]'), child = !!(indent && indent.checked);
+            if (!child) {
+                var mark = row.querySelector('[data-sum-group]');
+                group = mark && (mark.tagName !== 'OPTION' || mark.selected) ? { head: row, last: null, sum: 0 } : null;
+                if (group) {
+                    groups.push(group);
+                    _set(row, '[data-sum-amount]', '');
+                    return;
+                }
+            } else if (group) {
+                group.last = row;
+            }
             var qty = row.querySelector('[data-sum-qty]'), price = row.querySelector('[data-sum-price]');
             if (!qty || !price) return;
             var single = qty.value.trim() === '' && row.querySelector('option[data-sum-single]:checked');
@@ -3528,6 +3565,7 @@ _Z77.core.sums = (function () {
             if (q === null || p === null || d === null) { if (out) out.textContent = ''; return; }
             var amount = _round(q * p * (1 - d / 100));
             if (out) out.textContent = _fmt(amount);
+            if (child && group) group.sum += amount;
             var rate = _rate(row.querySelector('[data-sum-rate]'));
             if (!(rate in sums)) { sums[rate] = 0; rates.push(rate); }
             sums[rate] += amount;
@@ -3555,6 +3593,7 @@ _Z77.core.sums = (function () {
                 taxes.appendChild(el);
             });
         }
+        _groups(scope, groups);
         scope.querySelectorAll('[data-sum-stored]').forEach(function (el) { el.hidden = true; });
         scope.querySelectorAll('[data-sum-live]').forEach(function (el) { el.hidden = false; });
     }
