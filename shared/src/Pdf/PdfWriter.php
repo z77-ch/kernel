@@ -8,7 +8,7 @@ namespace Z77\Shared\Pdf;
  * {@see PdfDocument::onPageEnd()}) instead of a subclass per document, and
  * the readings the facade needs are exposed (the break margin, the font
  * size in mm, the characters the current font lacks, the line count of a
- * wrapped text).
+ * wrapped text, the cell padding).
  *
  * The DEMO STAMP is put on here, in {@see _putpages()}, after a page is finished: no layout,
  * hook or project override can leave it out, and it lies OVER the content — a picture or a
@@ -76,6 +76,18 @@ final class PdfWriter extends \FPDF
     public function fontSizeMm(): float
     {
         return $this->FontSize;
+    }
+
+    /** The cell padding in user units (mm): the writer's `cMargin`, 1 mm unless {@see setCellPadding()} changed it. */
+    public function cellPadding(): float
+    {
+        return $this->cMargin;
+    }
+
+    /** @see PdfDocument::withCellPadding() */
+    public function setCellPadding(float $mm): void
+    {
+        $this->cMargin = $mm;
     }
 
     /**

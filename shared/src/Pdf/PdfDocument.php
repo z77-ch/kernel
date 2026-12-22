@@ -39,6 +39,10 @@ use Z77\Shared\Site\Installation;
  * embedded. What must stay in Helvetica (the QR-bill's payment part) is
  * drawn inside {@see withCoreFont()}.
  *
+ * Text keeps a CELL PADDING of 1 mm from its box: {@see text()} at x 20
+ * starts at 20 + 1. A block on a prescribed grid (the payment part again)
+ * draws inside {@see withCellPadding()} with 0.
+ *
  * Page breaks: {@see autoPageBreak()} sets the bottom margin at which the
  * writer breaks inside a flowed text block; {@see ensureSpace()} breaks
  * BEFORE a block that must not split (a totals block, the payment part).
@@ -363,6 +367,26 @@ final class PdfDocument
         return $this;
     }
 
+    /**
+     * Runs $draw with the CELL PADDING at $mm — the inset {@see text()} and {@see paragraph()} keep
+     * from the edges of their box (the writer's cell margin, 1 mm by default). For a block placed on
+     * a prescribed grid: the QR-bill's payment part draws with 0, so a text at x 5 starts at 5 mm
+     * (PDF-CMARGIN-001). The padding from before is set again afterwards, also when $draw throws; a
+     * page hook that runs meanwhile draws with $mm too (a placed block turns no page).
+     */
+    public function withCellPadding(float $mm, callable $draw): self
+    {
+        $padding = $this->writer->cellPadding();
+        $this->writer->setCellPadding(max(0.0, $mm));
+        try {
+            $draw();
+        } finally {
+            $this->writer->setCellPadding($padding);
+        }
+
+        return $this;
+    }
+
     public function textColor(int $r, int $g = -1, int $b = -1): self
     {
         $this->writer->SetTextColor($r, $g < 0 ? null : $g, $b < 0 ? null : $b);
@@ -396,7 +420,9 @@ final class PdfDocument
     /**
      * One line of text with its BASELINE-TOP at $y (the line box starts at
      * $y, like HTML). $align 'L' places it at $x; 'R' / 'C' need $width (the
-     * box the text is aligned in). Does not move the cursor.
+     * box the text is aligned in). Does not move the cursor. The text keeps
+     * the cell padding (1 mm, {@see withCellPadding()}) from the box's edge:
+     * 'L' starts at $x + 1, 'R' ends 1 mm inside $x + $width; 'C' is unaffected.
      */
     public function text(float $x, float $y, string $text, string $align = 'L', float $width = 0): self
     {
@@ -452,6 +478,8 @@ final class PdfDocument
      * A wrapped block of width $width from ($x, $y) — line breaks at word
      * boundaries and at "\n", $lineHeight mm per line, the automatic page
      * break applies. Answers the y below the block; the cursor is left there.
+     * The cell padding (1 mm, {@see withCellPadding()}) applies on both sides:
+     * the lines start at $x + 1 and wrap at $width − 2.
      */
     public function paragraph(float $x, float $y, float $width, string $text, float $lineHeight, string $align = 'L'): float
     {

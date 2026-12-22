@@ -41,17 +41,16 @@ class FileFinder
         $cfgReader = new Config($raw);
         $namespacePaths = [];
 
-        $resourceDirs = $cfgReader->getResourceDir();
+        $sourceRoots = self::sourceRoots($cfgReader->getResourceDir());
 
         foreach ($cfgReader->getNamespaces() as $namespace => $resources) {
             foreach ($resources as $resource => $paths) {
                 foreach ($paths as $path) {
+                    $exists = $resource === 'sourcePaths'
+                        ? self::hasAnyDir($path, $sourceRoots)
+                        : (bool) realpath($path);
 
-                    $baseDir = $resource === 'sourcePaths'
-                        ? '/' . trim($resourceDirs['sourceDir'], '/')
-                        : '';
-
-                    if (!realpath($path . $baseDir)) {
+                    if (!$exists) {
                         continue; // path does not exist — skip silently (e.g. module has no assets)
                     }
 
@@ -64,6 +63,41 @@ class FileFinder
         $this->cacheManager->data()->set(self::class, ['config'], $this->config, true);
 
         return $this->config;
+    }
+
+    /**
+     * The directories below a source path that make it count: the class and config root
+     * (`resourceDir.sourceDir`, e.g. `src`) and the resource root (first segment of
+     * `resourceDir.tplDir`, e.g. `res` — templates, dictionaries, PDF fonts, migrations).
+     *
+     * Either one is enough. A template-only override has no `src/`, and git carries no
+     * empty directory, so a check on `src/` alone dropped such an override silently after
+     * a checkout or deploy (BOOT-FILEFINDER-SRC-001). Registering a path without `src/`
+     * grants it no classes: class autoload is Composer's, and a source lookup below the
+     * missing `src/` simply misses and falls through to the next path.
+     *
+     * @return list<string>
+     */
+    private static function sourceRoots(array $resourceDirs): array
+    {
+        $tplDir = trim((string) ($resourceDirs['tplDir'] ?? ''), '/');
+        $roots  = [
+            trim((string) ($resourceDirs['sourceDir'] ?? ''), '/'),
+            $tplDir === '' ? '' : explode('/', $tplDir)[0],
+        ];
+
+        return array_values(array_unique(array_filter($roots, static fn(string $r): bool => $r !== '')));
+    }
+
+    /** @param list<string> $dirs */
+    private static function hasAnyDir(string $path, array $dirs): bool
+    {
+        foreach ($dirs as $dir) {
+            if (realpath($path . '/' . $dir)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
