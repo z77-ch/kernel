@@ -21,13 +21,35 @@ use Z77\Shared\Api\ApiRequest,
  * `Cache-Control` and `ETag` are set AFTER them, so a service can never
  * override the two the envelope owns.
  *
- * Every response carries `Cache-Control: no-store` — per-tenant payloads
+ * Every JSON response carries `Cache-Control: no-store` — per-tenant payloads
  * behind one URL must never be cached by an intermediary.
+ *
+ * A picture ({@see ApiResult::image()}, ADR-057 addendum 2026-12-23) goes out as
+ * {@see ApiImageResponse} with {@see IMAGE_HEADERS}, its exact type, `Content-Length`
+ * and the ETag; `private, no-cache` instead of `no-store`: the phone's browser may keep
+ * it and revalidates every time (304 on a matching `If-None-Match`), no shared cache
+ * may. A 304 sends neither type, length nor disposition (no body to describe).
  */
 final class ApiResponder
 {
-    public static function respond(ApiRequest $request, ApiResult $result): JsonResponse
+    /**
+     * Every picture answer, 200 and 304: no sniffing, shown not downloaded, readable only by
+     * this origin (a foreign page cannot even embed it), and a document without any right
+     * should a browser render it on its own.
+     */
+    public const IMAGE_HEADERS = [
+        'X-Content-Type-Options'       => 'nosniff',
+        'Cross-Origin-Resource-Policy' => 'same-origin',
+        'Content-Security-Policy'      => "default-src 'none'; sandbox",
+        'Cache-Control'                => 'private, no-cache',
+    ];
+
+    public static function respond(ApiRequest $request, ApiResult $result): JsonResponse|ApiImageResponse
     {
+        if ($result->isFile()) {
+            return self::image($request, $result);
+        }
+
         if ($result->isError()) {
             $headers = ['Cache-Control' => 'no-store'];
             if ($result->retryAfter !== null) {
@@ -54,5 +76,27 @@ final class ApiResponder
 
         // 200, or 202 for an accepted request (ApiResult::accepted()).
         return new JsonResponse($result->data, $result->status, $headers);
+    }
+
+    private static function image(ApiRequest $request, ApiResult $result): ApiImageResponse
+    {
+        $path    = (string) $result->file;
+        $headers = self::IMAGE_HEADERS;
+        // image() always sets a tag (the service's or the file's sha256).
+        $headers['ETag'] = Etag::header((string) $result->etag);
+
+        if (Etag::matches($request->ifNoneMatch, (string) $result->etag)) {
+            return new ApiImageResponse($path, 0, 304, $headers);
+        }
+
+        clearstatcache(true, $path);
+        $length = (int) filesize($path);
+        $headers = [
+            'Content-Type'        => $result->mime,
+            'Content-Length'      => (string) $length,
+            'Content-Disposition' => 'inline',
+        ] + $headers;
+
+        return new ApiImageResponse($path, $length, 200, $headers);
     }
 }

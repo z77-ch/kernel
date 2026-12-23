@@ -9,9 +9,18 @@ namespace Z77\Shared\Api;
  *
  * Error `code` values are frozen envelope surface (`unknown_dataset`,
  * `snapshot_pending`, `internal`, …) — the envelope doc owns the list.
+ *
+ * One result is not JSON: {@see image()}, a picture on disk (ADR-057 addendum
+ * 2026-12-23) — GET/HEAD only.
  */
 final class ApiResult
 {
+    /**
+     * The only types {@see image()} accepts: raster pictures a browser shows and never runs.
+     * SVG is deliberately absent — it is a document with script of its own (DMS-ACTIVE-001).
+     */
+    public const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+
     private function __construct(
         public readonly array $data,
         public readonly ?string $etag,
@@ -23,6 +32,10 @@ final class ApiResult
         public readonly array $headers = [],
         /** @var array<string,string> field → message of a refused request ({@see invalidFields()}) */
         public readonly array $fields = [],
+        /** absolute path of the picture of an {@see image()} result, null for every other result */
+        public readonly ?string $file = null,
+        /** its type, one of {@see IMAGE_TYPES}; '' for every other result */
+        public readonly string $mime = '',
     ) {
     }
 
@@ -82,8 +95,43 @@ final class ApiResult
         return self::error('invalid_fields', 422, $message, null, array_map('strval', $fields));
     }
 
+    /**
+     * A picture on disk as the answer (ADR-057 addendum 2026-12-23): the responder streams it
+     * with its type, `nosniff`, `inline`, `Cross-Origin-Resource-Policy: same-origin` and a
+     * sandbox CSP — the one result the gateway may give a device read without `X-Z77-App`
+     * (an `<img>` of the app, {@see MediaApiServiceInterface}). GET/HEAD only: the gateway
+     * refuses it as the answer to a POST.
+     *
+     * $etag: the service's own tag (a content hash it already holds); without one the
+     * picture's sha256 is taken — exact, and the file is read anyway to be sent. A matching
+     * `If-None-Match` is answered 304 by the responder, as for a payload.
+     *
+     * A programming error, not a wire answer, throws a \LogicException: a type outside
+     * {@see IMAGE_TYPES} (exact, lower case, no parameters — SVG included) or a path that is
+     * not a readable file. A missing picture is the SERVICE's to check first and answer with
+     * an error result (404).
+     */
+    public static function image(string $path, string $mime, ?string $etag = null): self
+    {
+        if (!in_array($mime, self::IMAGE_TYPES, true)) {
+            throw new \LogicException("ApiResult::image(): '{$mime}' is not an allowed picture type (" . implode(', ', self::IMAGE_TYPES) . ').');
+        }
+        if (!is_file($path) || !is_readable($path)) {
+            throw new \LogicException('ApiResult::image(): not a readable file — check its existence in the service and answer an error.');
+        }
+        $etag ??= hash_file('sha256', $path) ?: throw new \LogicException('ApiResult::image(): the file could not be read.');
+
+        return new self([], $etag, 200, '', '', null, [], [], $path, $mime);
+    }
+
     public function isError(): bool
     {
         return $this->errorCode !== '';
+    }
+
+    /** An {@see image()} result — bytes on disk, not a JSON payload. */
+    public function isFile(): bool
+    {
+        return $this->file !== null;
     }
 }

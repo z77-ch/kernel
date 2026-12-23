@@ -1016,6 +1016,18 @@ class Request {
         return ($_SERVER['HTTP_X_Z77_APP'] ?? '') === '1';
     }
 
+    /**
+     * The `Sec-Fetch-Site` header in lower case (`same-origin`, `same-site`, `cross-site`,
+     * `none`), or null when the browser sent none (older browsers, non-browser clients). The API
+     * device channel lets a picture be read without `X-Z77-App` only when this is absent or
+     * `same-origin` (ADR-057 addendum 2026-12-23).
+     */
+    public function getFetchSite(): ?string
+    {
+        $value = strtolower(trim((string) ($_SERVER['HTTP_SEC_FETCH_SITE'] ?? '')));
+        return $value === '' ? null : $value;
+    }
+
     /** The `Idempotency-Key` header of a writing API request, or null (ADR-057). */
     public function getIdempotencyKey(): ?string
     {

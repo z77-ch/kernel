@@ -32,6 +32,10 @@ final class ApiRequest
      * @param array<string,list<UploadedFile>> $files POST only: uploaded files per form field
      * @param ApiPrincipal|null $principal   who called; null only for the anonymous sign-in calls (ADR-058)
      * @param string|null       $idempotencyKey the `Idempotency-Key` header of a POST, if sent
+     * @param bool              $headerless  a device read WITHOUT `X-Z77-App` (an `<img>` of the app,
+     *                                       ADR-057 addendum 2026-12-23): the gateway answers it
+     *                                       only from a {@see MediaApiServiceInterface} that serves
+     *                                       the path, and only with {@see ApiResult::image()}
      */
     public function __construct(
         public readonly string $tenantId,
@@ -44,6 +48,7 @@ final class ApiRequest
         public readonly array $files = [],
         public readonly ?ApiPrincipal $principal = null,
         public readonly ?string $idempotencyKey = null,
+        public readonly bool $headerless = false,
     ) {
     }
 

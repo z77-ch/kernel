@@ -30,6 +30,14 @@ use Z77\Core\DI,
  * `Origin`, it must name this host; a POST must send one. Otherwise 403 (throttled
  * like a 401). A device cookie named twice in the raw header is a 401.
  *
+ * One read passes WITHOUT the header (ADR-057 addendum 2026-12-23): an `<img>` of
+ * the app cannot send one. A cookie GET or HEAD whose `Sec-Fetch-Site`, where sent,
+ * is `same-origin` (and whose `Origin`, where sent, is this host) passes as
+ * HEADER-LESS ({@see isHeaderless()}); the gateway then serves it only from a
+ * service that opts in ({@see \Z77\Shared\Api\MediaApiServiceInterface}) and only
+ * with a picture — anything else gets {@see refuseHeaderless()}, the 403 this guard
+ * gave before. Writes keep the header rule unchanged.
+ *
  * One door opens WITHOUT a credential: the code sign-in of an app user
  * (`POST /api/v1/devices/login` and `/verify`, {@see ANONYMOUS_SLUGS}, ADR-058) —
  * it is how a device gets its cookie. Both pass as an anonymous request
@@ -71,6 +79,7 @@ class ApiKeyGuard implements RequestGuardInterface
 
     private ?ApiPrincipal $principal = null;
     private bool $passed = false;
+    private bool $headerless = false;
 
     public function __construct(private readonly ModuleManager $moduleManager) {}
 
@@ -98,22 +107,25 @@ class ApiKeyGuard implements RequestGuardInterface
 
             $cookie = $request->getCookie(self::DEVICE_COOKIE);
             if ($cookie !== null) {
-                $denied = $this->appOriginDenied($request);
+                $denied = $this->appOriginDenied($request, true);
                 if ($denied !== null) {
                     return $denied;
                 }
+                // A header-less read whose cookie fails gets the 403 it got before the read
+                // exception (the header was checked first then) — not a 401 telling the cookie's fate.
+                $headerless = !$request->isAppRequest();
                 // The name twice in the raw header: one of them was planted (a sibling host under the
                 // parent domain) and PHP silently kept the first — whose is unknown. Refused instead
                 // of a `__Host-` cookie (ADR-057 amendment 2026-12-12, API-COOKIE-DUP-001).
                 if ($request->countCookie(self::DEVICE_COOKIE) > 1) {
-                    return $this->unauthThrottled() ?? $this->unauthorized('Invalid device.');
+                    return $headerless ? $this->refuseHeaderless() : ($this->unauthThrottled() ?? $this->unauthorized('Invalid device.'));
                 }
                 $principal = $devices->resolve($cookie);
                 if ($principal === null || !$principal->isDevice()) {
                     // Unknown, revoked, expired, app user inactive, person gone — one answer.
-                    return $this->unauthThrottled() ?? $this->unauthorized('Invalid device.');
+                    return $headerless ? $this->refuseHeaderless() : ($this->unauthThrottled() ?? $this->unauthorized('Invalid device.'));
                 }
-                return $this->pass($principal);
+                return $this->pass($principal, $headerless);
             }
         }
 
@@ -148,10 +160,35 @@ class ApiKeyGuard implements RequestGuardInterface
         return $this->principal()->keyRef;
     }
 
-    private function pass(?ApiPrincipal $principal): null
+    /**
+     * True when the request passed as a device read WITHOUT `X-Z77-App` (an `<img>` of the app,
+     * ADR-057 addendum 2026-12-23). The gateway serves such a request only from a service that
+     * opts in and only with a picture. Only valid after enforce() passed.
+     */
+    public function isHeaderless(): bool
     {
-        $this->principal = $principal;
-        $this->passed    = true;
+        if (!$this->passed) {
+            throw new \LogicException('No principal resolved — enforce() has not passed.');
+        }
+        return $this->headerless;
+    }
+
+    /**
+     * The answer to a header-less request the gateway does not serve: exactly the 403 this guard
+     * gave a header-less request before the read exception existed — same body, counted against
+     * the same anonymous budget (the unlogged 429 past it), the same log line. A prober learns
+     * nothing it did not learn before.
+     */
+    public function refuseHeaderless(): ResponseInterface
+    {
+        return $this->unauthThrottled() ?? $this->forbidden('Missing X-Z77-App header.');
+    }
+
+    private function pass(?ApiPrincipal $principal, bool $headerless = false): null
+    {
+        $this->principal  = $principal;
+        $this->passed     = true;
+        $this->headerless = $headerless;
         return null;
     }
 
@@ -181,14 +218,20 @@ class ApiKeyGuard implements RequestGuardInterface
      * current browser does). A 403 envelope when violated, null when fine.
      * GETs from the app may lack an Origin — same-origin GETs do not send one.
      *
+     * $deviceRead: the request carries the device cookie. Then a GET or HEAD may lack the
+     * header when its `Sec-Fetch-Site`, where sent, is `same-origin` — a picture the app shows
+     * with `<img>` (ADR-057 addendum 2026-12-23). `same-site`, `cross-site` and `none` (an
+     * address typed or opened in a tab) stay refused. The Origin rule below applies all the
+     * same. Whether the gateway serves the request is decided there; this only lets it pass.
+     *
      * Every denial counts against the same anonymous budget as a failed credential (30 per /64
      * and hour, API-LOG-ANON-001): past it the answer is the unlogged 429, so a flood of
      * header-less or foreign-origin requests stops reaching the disk like a 401 flood.
      */
-    private function appOriginDenied(Request $request): ?ResponseInterface
+    private function appOriginDenied(Request $request, bool $deviceRead = false): ?ResponseInterface
     {
-        if (!$request->isAppRequest()) {
-            return $this->unauthThrottled() ?? $this->forbidden('Missing X-Z77-App header.');
+        if (!$request->isAppRequest() && !($deviceRead && self::isHeaderlessRead($request))) {
+            return $this->refuseHeaderless();
         }
 
         $origin = $request->getOrigin();
@@ -199,6 +242,13 @@ class ApiKeyGuard implements RequestGuardInterface
         return self::originMatchesHost($origin, $request->getHost())
             ? null
             : ($this->unauthThrottled() ?? $this->forbidden('Foreign origin.'));
+    }
+
+    /** A GET or HEAD whose `Sec-Fetch-Site` is absent or `same-origin` — nothing else may lack the header. */
+    private static function isHeaderlessRead(Request $request): bool
+    {
+        $site = $request->getFetchSite();
+        return $request->isReadMethod() && ($site === null || $site === 'same-origin');
     }
 
     /** `https://example.ch[:port]` against the Host header (`example.ch[:port]`). */
