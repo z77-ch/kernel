@@ -266,6 +266,9 @@
 .z77-upload-row--done  .z77-upload-row__icon { color: #fff; background: var(--z77-up-good, #1a7f4b); }
 .z77-upload-row--error .z77-upload-row__icon { color: #fff; background: var(--z77-up-bad, #b91c1c); }
 .z77-upload-row--error .z77-upload-row__message { color: var(--z77-up-bad, #b91c1c); }
+// A warning that does not stop the file (UPLOAD-IMAGE-001: «2000 px, verlangt 3300 px» — the
+// picture is smaller than its image type and still goes). A refusal's colour above wins.
+.z77-upload-row__message--warn { color: var(--z77-up-warn, #9a5b00); }
 
 .z77-upload-row--skipped { opacity: .6; }
 .z77-upload-row--cancelled .z77-upload-row__name { text-decoration: line-through; }

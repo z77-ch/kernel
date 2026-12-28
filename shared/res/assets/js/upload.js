@@ -17,6 +17,11 @@
  *        data-upload-accept=".xml,image/*"
  *        data-upload-multiple             absent = exactly one file
  *        data-upload-conflict="ask|overwrite|skip|error"   the ENDPOINT's rule, per endpoint
+ *        data-upload-image='{"width":3300,"height":2400,"opaque":true}'   an image target
+ *                                         (`ImageHint`, optional) — also on a selected <option>
+ *                                         of a target select in the form, which then wins
+ *   input[type=checkbox][data-upload-image-adjust]   «each image adjusted»: a transparent
+ *                                         picture into an opaque target is sent
  *   [data-upload-zone] [data-upload-list] [data-upload-summary] [data-upload-bar]
  *   [data-upload-count] [data-upload-submit]
  *   [data-upload-label] [data-upload-running]   the `cell` button's label, and its «3 / 20»
@@ -91,6 +96,146 @@ _Z77.upload = (function () {
         return Math.max(1, Math.round(n / 1024)) + ' KB';
     }
 
+    /* ── the image hint (UPLOAD-IMAGE-001, owner 2026-12-28) ────────────────
+     *
+     * An image target (the image tool's image type) tells the component its largest size and
+     * whether it refuses transparency (JPEG). Before a picture is sent the browser reads its
+     * HEADER — the first bytes only, no decoding: the pixel size in display orientation (a JPEG's
+     * EXIF orientation 5–8 swaps it, as the server's pipeline turns it) and whether a PNG / WebP
+     * has an alpha channel at all. Only such a picture into an opaque target is decoded, in tiles,
+     * to look for a pixel that really is transparent (alpha below 254, the rule of `z77/imaging`
+     * `Probe::isTransparent()` — many programs write an alpha channel opaque everywhere).
+     * `createImageBitmap` takes the Blob itself: no `blob:` URL, so `img-src 'self'` holds.
+     *
+     * Whatever cannot be read (another format, a header past the first bytes, a picture too big
+     * to decode here) is SENT unwarned: the endpoint re-reads every picture and decides. */
+    var HEAD_BYTES   = 512 * 1024;
+    var SCAN_PIXELS  = 50 * 1000 * 1000;   // above this the browser is not asked to decode
+    var SCAN_TILE    = 512;
+
+    function _head(file) {
+        var part = file.slice(0, HEAD_BYTES);
+        if (typeof part.arrayBuffer === 'function') return part.arrayBuffer();
+        return new Promise(function (resolve, reject) {
+            var reader = new FileReader();
+            reader.onload  = function () { resolve(reader.result); };
+            reader.onerror = function () { reject(reader.error); };
+            reader.readAsArrayBuffer(part);
+        });
+    }
+
+    function _ascii(view, at, length) {
+        var out = '';
+        for (var i = 0; i < length; i++) out += String.fromCharCode(view.getUint8(at + i));
+        return out;
+    }
+
+    /**
+     * Does the EXIF block of a JPEG (APP1 at `at`, `length` bytes) turn the picture by 90°? A
+     * broken block is no turn — the size from the frame header still counts.
+     */
+    function _exifTurns(view, at, length) {
+        try {
+            if (length < 14 || _ascii(view, at, 6) !== 'Exif\0\0') return false;
+            var tiff   = at + 6;
+            var little = _ascii(view, tiff, 2) === 'II';
+            var ifd    = tiff + view.getUint32(tiff + 4, little);
+            var count  = view.getUint16(ifd, little);
+            for (var i = 0; i < count; i++) {
+                var entry = ifd + 2 + i * 12;
+                if (view.getUint16(entry, little) === 0x0112) {
+                    var turn = view.getUint16(entry + 8, little);
+                    return turn >= 5 && turn <= 8;
+                }
+            }
+        } catch (e) { /* past the bytes read */ }
+        return false;
+    }
+
+    /**
+     * Size and alpha channel from the container — the same reading as `z77/imaging`
+     * `Internal\Container`, bounded by the bytes read: a length past them ends the walk (a
+     * DataView read outside throws, which answers null = unknown).
+     */
+    function _probe(buffer) {
+        var view = new DataView(buffer);
+        try {
+            if (view.getUint16(0) === 0xFFD8) {
+                var at = 2, turned = false;
+                while (at + 4 <= view.byteLength) {
+                    if (view.getUint8(at) !== 0xFF) return null;
+                    var code = view.getUint8(at + 1);
+                    if (code === 0xFF) { at++; continue; }
+                    if (code === 0xDA || code === 0xD9) return null;
+                    if (code === 0x01 || (code >= 0xD0 && code <= 0xD7)) { at += 2; continue; }
+                    var length = view.getUint16(at + 2);
+                    if (length < 2) return null;
+                    if (code === 0xE1 && !turned) turned = _exifTurns(view, at + 4, length - 2);
+                    // A start of frame (C0–CF, not the tables C4 / C8 / CC): precision, height, width.
+                    if (code >= 0xC0 && code <= 0xCF && code !== 0xC4 && code !== 0xC8 && code !== 0xCC) {
+                        var h = view.getUint16(at + 5), w = view.getUint16(at + 7);
+                        return { width: turned ? h : w, height: turned ? w : h, alpha: false };
+                    }
+                    at += 2 + length;
+                }
+                return null;
+            }
+            if (_ascii(view, 0, 8) === '\x89PNG\r\n\x1a\n') {
+                var png = { width: view.getUint32(16), height: view.getUint32(20), alpha: [4, 6].indexOf(view.getUint8(25)) !== -1 };
+                for (var chunk = 8; !png.alpha && chunk + 8 <= view.byteLength; chunk += 12 + view.getUint32(chunk)) {
+                    var name = _ascii(view, chunk + 4, 4);
+                    if (name === 'IDAT' || name === 'IEND') break;
+                    if (name === 'tRNS') png.alpha = true;
+                }
+                return png;
+            }
+            if (_ascii(view, 0, 4) === 'RIFF' && _ascii(view, 8, 4) === 'WEBP') {
+                var kind = _ascii(view, 12, 4);
+                if (kind === 'VP8X') {
+                    return {
+                        width:  1 + (view.getUint8(24) | view.getUint8(25) << 8 | view.getUint8(26) << 16),
+                        height: 1 + (view.getUint8(27) | view.getUint8(28) << 8 | view.getUint8(29) << 16),
+                        alpha:  (view.getUint8(20) & 0x10) !== 0
+                    };
+                }
+                if (kind === 'VP8L') {
+                    var bits = view.getUint32(21, true);
+                    return { width: 1 + (bits & 0x3FFF), height: 1 + ((bits >>> 14) & 0x3FFF), alpha: (view.getUint8(24) & 0x10) !== 0 };
+                }
+                if (kind === 'VP8 ') {
+                    return { width: view.getUint16(26, true) & 0x3FFF, height: view.getUint16(28, true) & 0x3FFF, alpha: false };
+                }
+            }
+        } catch (e) { /* a length past the bytes read */ }
+        return null;
+    }
+
+    /** Is one pixel really transparent (alpha below 254)? true / false, or null = not readable here. */
+    function _seeThrough(file, size) {
+        if (typeof createImageBitmap !== 'function' || size.width * size.height > SCAN_PIXELS) return Promise.resolve(null);
+        return createImageBitmap(file, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }).then(function (bitmap) {
+            try {
+                var canvas = document.createElement('canvas');
+                canvas.width  = SCAN_TILE;
+                canvas.height = SCAN_TILE;
+                var ctx = canvas.getContext('2d', { willReadFrequently: true });
+                if (!ctx) return null;
+                for (var y = 0; y < bitmap.height; y += SCAN_TILE) {
+                    for (var x = 0; x < bitmap.width; x += SCAN_TILE) {
+                        var w = Math.min(SCAN_TILE, bitmap.width - x), h = Math.min(SCAN_TILE, bitmap.height - y);
+                        ctx.clearRect(0, 0, w, h);
+                        ctx.drawImage(bitmap, x, y, w, h, 0, 0, w, h);
+                        var px = ctx.getImageData(0, 0, w, h).data;
+                        for (var i = 3; i < px.length; i += 4) { if (px[i] < 254) return true; }
+                    }
+                }
+                return false;
+            } finally {
+                if (bitmap.close) bitmap.close();
+            }
+        }).catch(function () { return null; });
+    }
+
     /* ── one component ──────────────────────────────────────────────────── */
 
     function Uploader(form) {
@@ -124,7 +269,7 @@ _Z77.upload = (function () {
     /** Is a file of this run still waiting, uploading or asking? */
     Uploader.prototype.pending = function () {
         return this.items.some(function (item) {
-            return item.state === 'queued' || item.state === 'running' || item.state === 'asking';
+            return item.state === 'checking' || item.state === 'queued' || item.state === 'running' || item.state === 'asking';
         });
     };
 
@@ -212,6 +357,82 @@ _Z77.upload = (function () {
         return hit ? Math.min(base || Infinity, this.maxPer[hit]) : base;
     };
 
+    /**
+     * The image hint of the target the files go to NOW: a selected `<option data-upload-image>` of
+     * the form's own target select wins over the form's own attribute — the Drive's folder select
+     * names each folder's image type. Read per drop, so a changed target counts. null = no hint.
+     */
+    Uploader.prototype.imageHint = function () {
+        var option = this.form.querySelector('select option[data-upload-image]:checked');
+        var hint   = _json(option ? option.getAttribute('data-upload-image') : this.form.getAttribute('data-upload-image'));
+        var width  = parseInt(hint.width, 10) || 0;
+        var height = parseInt(hint.height, 10) || 0;
+        var opaque = hint.opaque === true;
+
+        return width || height || opaque ? { width: width, height: height, opaque: opaque } : null;
+    };
+
+    /**
+     * Reads one picture against the hint before it may go (UPLOAD-IMAGE-001). Smaller than the
+     * target: a warning in the row's message line, the picture still goes. Transparent into an
+     * opaque target: refused in its row with the way out — unless the form's
+     * `[data-upload-image-adjust]` switch is on (the person then picks PNG or WebP per image).
+     * The row waits («wartet») meanwhile; a cancel while reading wins.
+     */
+    Uploader.prototype.inspect = function (item, hint) {
+        var self   = this;
+        var adjust = this.form.querySelector('input[type=checkbox][data-upload-image-adjust]');
+        var free   = !!(adjust && adjust.checked);
+        item.state = 'checking';
+
+        _head(item.file)
+            .then(function (buffer) {
+                var size = _probe(buffer);
+                if (!size) return null;
+                var opaque = hint.opaque && size.alpha && !free;
+                return (opaque ? _seeThrough(item.file, size) : Promise.resolve(false))
+                    .then(function (transparent) { return { size: size, transparent: transparent === true }; });
+            }, function () { return null; })
+            .then(function (seen) {
+                if (item.state !== 'checking') return;   // cancelled meanwhile
+                if (seen && seen.transparent) {
+                    var way = adjust && adjust.labels && adjust.labels[0] ? adjust.labels[0].textContent.replace(/\s+/g, ' ').trim() : '';
+                    self.finish(item, 'error', _tr('js.upload.imageAlpha', 'Bild hat Transparenz, der Bildtyp verlangt JPG.')
+                        + (way ? ' ' + _tr('js.upload.imageAlphaWay', 'Mit «{$switch}» PNG oder WebP wählen.', { 'switch': way }) : ''));
+                    self.pump();
+                    return;
+                }
+                var small = seen ? self.shortfall(seen.size, hint) : '';
+                if (small) {
+                    item.row.message.hidden = false;
+                    item.row.message.textContent = small;
+                    item.row.message.classList.add('z77-upload-row__message--warn');
+                }
+                item.state = 'queued';
+                self.pump();
+            })
+            .catch(function () {
+                // A fault of the reading is not the upload's: the picture goes, the server decides.
+                if (item.state !== 'checking') return;
+                item.state = 'queued';
+                self.pump();
+            });
+    };
+
+    /**
+     * «2000 px, verlangt 3300 px» — smaller in EITHER direction than the target's largest size
+     * (a crop of the target's aspect then cannot reach it). Both sizes asked: both named. '' = fits.
+     */
+    Uploader.prototype.shortfall = function (size, hint) {
+        var narrow = hint.width > 0 && size.width < hint.width;
+        var low    = hint.height > 0 && size.height < hint.height;
+        if (!narrow && !low) return '';
+        var have = hint.width > 0 && hint.height > 0 ? size.width + ' × ' + size.height : String(hint.width > 0 ? size.width : size.height);
+        var want = hint.width > 0 && hint.height > 0 ? hint.width + ' × ' + hint.height : String(hint.width > 0 ? hint.width : hint.height);
+
+        return _tr('js.upload.imageSmall', '{$have} px, verlangt {$want} px', { have: have, want: want });
+    };
+
     /** The transport that takes this file, or null for the normal one-request POST. */
     Uploader.prototype.carrier = function (file) {
         var transport = _transports[this.transport];
@@ -243,11 +464,15 @@ _Z77.upload = (function () {
             return item;
         });
         // Refusals only once every file of this drop is queued: a refused FIRST file would
-        // otherwise settle the queue and announce the run before the others exist.
+        // otherwise settle the queue and announce the run before the others exist. An image
+        // target reads each picture first (`inspect()`), the others go as they are.
+        var hint = this.imageHint();
         added.forEach(function (item) {
             var why = self.reject(item.file);
             if (why) {
                 self.finish(item, 'error', why);
+            } else if (hint) {
+                self.inspect(item, hint);
             }
         });
 
@@ -573,6 +798,7 @@ _Z77.upload = (function () {
             item.row.icon.textContent = state === 'done' ? '✓' : '!';
         }
         if (state === 'error' && message && message !== label) {
+            item.row.message.classList.remove('z77-upload-row__message--warn');
             item.row.message.hidden = false;
             item.row.message.textContent = message;
         }
@@ -588,7 +814,7 @@ _Z77.upload = (function () {
                 ? item.file.size
                 : item.loaded);
         }, 0);
-        var settled = this.items.filter(function (item) { return item.state !== 'queued' && item.state !== 'running' && item.state !== 'asking'; }).length;
+        var settled = this.items.filter(function (item) { return item.state !== 'checking' && item.state !== 'queued' && item.state !== 'running' && item.state !== 'asking'; }).length;
 
         if (this.bar)   this.bar.style.width = (total > 0 ? Math.round(moved / total * 100) : 0) + '%';
         // «nicht schliessen» means the PAGE — in the window it would read as the window, which
@@ -603,9 +829,7 @@ _Z77.upload = (function () {
      * reason per file stands at its name, and a flash that lists four messages is a wall.
      */
     Uploader.prototype.done = function () {
-        var pending = this.items.some(function (item) {
-            return item.state === 'queued' || item.state === 'running' || item.state === 'asking';
-        });
+        var pending = this.pending();
         // Both `finish()` and `pump()` reach here at the end of a run (the last file's
         // `settle()` calls them in turn) — the summary goes out once (hand check 2026-12-12).
         if (pending || this.items.length === 0 || this.announced) return;

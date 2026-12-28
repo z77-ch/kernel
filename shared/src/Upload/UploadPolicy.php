@@ -48,6 +48,10 @@ final class UploadPolicy
      *                                          download before picking). The window carries the pick itself — a
      *                                          button `data-upload-pick="{@see inputId()}"` (`upload.js`). Dropping files
      *                                          stays as it is. '' = the button opens the file dialog.
+     * @param ImageHint|null       $image       what an image target asks (largest size, no transparency) — the
+     *                                          row warns before sending (UPLOAD-IMAGE-001). null = no image
+     *                                          check, the component behaves as without it. A target the person
+     *                                          chooses in the form carries it on its `<option>` instead.
      */
     public function __construct(
         public readonly string $endpoint,
@@ -61,6 +65,7 @@ final class UploadPolicy
         public readonly string $hint = '',
         public readonly array $maxBytesPer = [],
         public readonly string $before = '',
+        public readonly ?ImageHint $image = null,
     ) {
         if ($endpoint === '') {
             throw new \InvalidArgumentException('UploadPolicy needs an endpoint.');
@@ -92,6 +97,7 @@ final class UploadPolicy
             hint:        $this->hint,
             maxBytesPer: $this->maxBytesPer,
             before:      $this->before,
+            image:       $this->image,
         );
     }
 
@@ -182,6 +188,9 @@ final class UploadPolicy
         }
         if ($this->multiple) {
             $attributes['data-upload-multiple'] = '1';
+        }
+        if ($this->image !== null) {
+            $attributes['data-upload-image'] = $this->image->attribute();
         }
 
         return $attributes;

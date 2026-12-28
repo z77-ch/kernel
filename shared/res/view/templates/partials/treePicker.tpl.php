@@ -48,10 +48,13 @@
  * @var string $id         DOM id of the picker (unique on the page)
  * @var string $label      the field's label, e.g. «Warengruppe»
  * @var string $allLabel   the entry for «no filter», e.g. «Alle Warengruppen» (field: «no value»)
- * @var list<array{id: int|string, parent: int|string|null, name: string, count?: int, note?: string, pick?: bool}> $nodes
+ * @var list<array{id: int|string, parent: int|string|null, name: string, count?: int, note?: string, pick?: bool, attrs?: array<string, string>}> $nodes
  *                         every node in TREE ORDER (a parent before its children); `count` = what
  *                         the node holds incl. its sub-nodes; `note` = a muted suffix («inaktiv»);
- *                         `pick` = false for a node that only groups (default true)
+ *                         `pick` = false for a node that only groups (default true); `attrs` =
+ *                         field only: further `data-*` attributes of the node's `<option>`, name →
+ *                         value (opt-in, 2026-12-28: the Drive's upload target names each folder's
+ *                         image type — `data-upload-image`, UPLOAD-IMAGE-001); other names are dropped
  * @var int|string|null $value  the chosen node's id, null = no filter / no value
  * @var callable(int|string|null): string $href  the link of a node (null = no filter) — filter only
  * @var string|null $name      the form field's name — makes the picker a FORM FIELD (no `$href`)
@@ -102,6 +105,16 @@ $chain = static function (string $key) use ($byId): array {
     return $names;
 };
 $canPick = static fn(array $node): bool => ($node['pick'] ?? true) !== false;
+// Per-node option attributes (field only): `data-*` names alone, every value escaped.
+$optionAttr = static function (array $node): string {
+    $html = '';
+    foreach ($node['attrs'] ?? [] as $attr => $attrValue) {
+        if (preg_match('/\Adata-[a-z0-9-]+\z/', (string) $attr) === 1) {
+            $html .= ' ' . $attr . '="' . e((string) $attrValue) . '"';
+        }
+    }
+    return $html;
+};
 $current = $value !== null && isset($byId[(string) $value]) && $canPick($byId[(string) $value]) ? (string) $value : null;
 $path    = $current !== null ? $chain($current) : [];
 $up      = match (true) {
@@ -146,7 +159,7 @@ $valueHtml = static function () use ($current, $allLabel, $up, $path): string {
     <select class="be-tree-picker__select" name="<?= e($name) ?>"<?= $selectId !== null ? ' id="' . e($selectId) . '"' : '' ?> aria-label="<?= e($label) ?>"<?= $invalid ? ' aria-invalid="true"' : '' ?><?= raw($selectAttr) ?> data-tree-picker-select>
         <option value="<?= e($emptyValue) ?>"<?= $current === null ? ' selected' : '' ?>><?= e($allLabel) ?></option>
         <?php foreach ($nodes as $node): if (!$canPick($node)) { continue; } $key = (string) $node['id']; ?>
-        <option value="<?= e($key) ?>"<?= $key === $current ? ' selected' : '' ?>><?= e(implode(' › ', $chain($key))) ?><?= ($node['note'] ?? '') !== '' ? ' (' . e($node['note']) . ')' : '' ?></option>
+        <option value="<?= e($key) ?>"<?= $key === $current ? ' selected' : '' ?><?= raw($optionAttr($node)) ?>><?= e(implode(' › ', $chain($key))) ?><?= ($node['note'] ?? '') !== '' ? ' (' . e($node['note']) . ')' : '' ?></option>
         <?php endforeach; ?>
     </select>
     <script type="application/json" data-tree-picker-data><?= json_encode($island, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?></script>

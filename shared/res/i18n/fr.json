@@ -27,5 +27,8 @@
     "js.upload.flashMany": "{$count} fichiers téléversés",
     "js.upload.count": "{$done} sur {$total}",
     "js.upload.keepOpen": " · ne pas fermer",
+    "js.upload.imageSmall": "{$have} px, {$want} px requis",
+    "js.upload.imageAlpha": "L’image comporte de la transparence, le type d’image exige du JPG.",
+    "js.upload.imageAlphaWay": "Choisir PNG ou WebP avec «{$switch}».",
     "shared.translation.htmlKeyRefused": "La clé «{$key}» se termine par «Html» : son texte est rendu comme balisage et appartient au code (paquet ou override), pas à l’outil de traduction."
 }
