@@ -23,11 +23,16 @@ interface DocumentReferences
      * for an id the editor's save CHANGES — a reference already stored is the store's business
      * (a renderer skips what it cannot show), so a later change in the store never blocks a save
      * of another block.
+     *
+     * `$field['area']`, when it is there, is the place the field belongs to, set by the save and never
+     * by the descriptor: `['slug' => page, 'slot' => slot key|null]` (null: a document without a
+     * blueprint) — what `partials/blockEditor` gave the field with `documentScope`. The document must
+     * then belong there; the store resolves it, and makes nothing.
      */
     public function refusal(int $id, array $field): ?string;
 
     /**
-     * Where the editor's picker opens: a folder id or a partition key ('' = every partition the
+     * Where the picker opens for an editor that names no area ({@see refusal()}): a folder id or a partition key ('' = every partition the
      * user may read). May create the store's place for content on first use.
      */
     public function pickerRoot(): string;

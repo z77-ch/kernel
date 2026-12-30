@@ -42,21 +42,42 @@ class ContentValidator extends EntityValidator
     /** The asset store's check of `document` fields (media-picker P2b); null = shape only. */
     private ?DocumentReferences $documents = null;
 
-    /** @var list<int> ids the STORED document already references — not asked again */
-    private array $storedDocumentIds = [];
+    /** @var array<int, mixed> the blocks as saved before this post */
+    private array $storedBlocks = [];
 
     /**
-     * Check every CHANGED document reference against the asset store
+     * Check every document reference that is NEW IN ITS AREA against the asset store
      * ({@see DocumentReferences::refusal()}); `$storedBlocks` are the blocks as saved before
-     * this post — the ids they already name are not asked again, so a document that changed
-     * in the store since never blocks the save of another block.
+     * this post. An area is one slot of the blueprint, or the whole document without one
+     * (CONTENT-AREA-FOLDER-001). The ids its stored block already names are not asked again, compared
+     * as a set: rows in another order ask nothing, and a document that changed in the store since
+     * never blocks the save of another block. An id known from ANOTHER area is new here.
      *
      * @param list<array<string, mixed>> $storedBlocks
      */
     public function useDocuments(?DocumentReferences $documents, array $storedBlocks): void
     {
-        $this->documents         = $documents;
-        $this->storedDocumentIds = $documents === null ? [] : BlockSchemaValidator::documentIds($storedBlocks, $this->schemas);
+        $this->documents    = $documents;
+        $this->storedBlocks = $storedBlocks;
+    }
+
+    /** The check of one block's fields, with the area its documents belong to and the ids stored there. */
+    private function checkerFor(array $block): BlockSchemaValidator
+    {
+        if ($this->documents === null) {
+            return new BlockSchemaValidator();
+        }
+        $slot   = $this->blueprint === null ? null : (string)($block['key'] ?? '');
+        $stored = $slot === null ? $this->storedBlocks : array_filter(
+            $this->storedBlocks,
+            static fn (mixed $one): bool => is_array($one) && (string)($one['key'] ?? '') === $slot
+        );
+
+        return new BlockSchemaValidator(
+            $this->documents,
+            BlockSchemaValidator::documentIds($stored, $this->schemas),
+            ['slug' => $this->entity->getSlug(), 'slot' => $slot]
+        );
     }
 
     /** @var list<string>|null the configured group keys; null = no group is checked (slot save, variant) */
@@ -176,7 +197,6 @@ class ContentValidator extends EntityValidator
             return;
         }
 
-        $checker  = new BlockSchemaValidator($this->documents, $this->storedDocumentIds);
         $messages = [];
         foreach ($blocks as $i => $block) {
             $type = (string)$block['type'];
@@ -185,7 +205,7 @@ class ContentValidator extends EntityValidator
             }
             $slot    = $this->blueprint?->slot((string)($block['key'] ?? ''));
             $context = $slot !== null ? $slot['label'] : 'Block #' . ($i + 1) . ' (' . $type . ')';
-            foreach ($checker->faults($block, $this->schemas[$type]) as $fault) {
+            foreach ($this->checkerFor($block)->faults($block, $this->schemas[$type]) as $fault) {
                 $messages[]              = $context . ': ' . $fault['text'];
                 $this->blockFaults[$i][] = $fault;
             }

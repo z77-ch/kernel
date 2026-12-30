@@ -15,7 +15,8 @@ use Z77\Shared\Security\LocalPath;
  * and is public is the renderer's and the picker's business: `shared` knows
  * nothing of the DMS). With a {@see DocumentReferences} (the asset store's answer,
  * declared by its module) a CHANGED id is also asked whether it may stand there —
- * an id in `$storedIds` (already in the saved document) is not asked again.
+ * an id in `$storedIds` (already in the saved document) is not asked again. A host whose
+ * documents belong to a place passes it as `$area`; the store gets it with the field.
  *
  * Returns messages, it does not throw: the caller (ContentValidator) reports them
  * as form errors. Messages are German — they are shown in the backend editor.
@@ -36,10 +37,13 @@ final class BlockSchemaValidator
     /**
      * @param DocumentReferences|null $documents the store's check of a document id (null: shape only)
      * @param list<int>               $storedIds ids the stored document already references — not asked
+     * @param array{slug: string, slot: string|null}|null $area the place of the checked block's
+     *        documents, as {@see DocumentReferences::refusal()} takes it; null: none
      */
     public function __construct(
         private ?DocumentReferences $documents = null,
         array $storedIds = [],
+        private ?array $area = null,
     ) {
         $this->known = array_fill_keys($storedIds, true);
     }
@@ -392,7 +396,12 @@ final class BlockSchemaValidator
     /** The store's answer for a CHANGED id; a stored one, or no store, is not asked. */
     private function refusal(int $id, array $field): ?string
     {
-        return $this->documents === null || isset($this->known[$id]) ? null : $this->documents->refusal($id, $field);
+        if ($this->documents === null || isset($this->known[$id])) {
+            return null;
+        }
+        unset($field['area']); // the save names it, a descriptor cannot
+
+        return $this->documents->refusal($id, $this->area === null ? $field : ['area' => $this->area] + $field);
     }
 
     /**

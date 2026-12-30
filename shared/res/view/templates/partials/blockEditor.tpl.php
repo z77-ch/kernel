@@ -61,6 +61,11 @@
  *                                them); default none
  * @var \Z77\Shared\Content\DocumentReferences|null $documents  the asset store behind `document`
  *                                fields; null = a `document` field is a plain id input
+ * @var string|null               $documentScope  the store's name for what is edited here (the content
+ *                                editor: the page slug). With it every `document` field gets its AREA,
+ *                                this name and in fixed mode the card's slot key, and the store knows
+ *                                the place. '' = the host knows no name yet (a new page): the fields say so and
+ *                                open nothing. Default null = no areas, the picker opens at the store's root
  */
 
 $types     = $types ?? array_combine(array_keys($schemas), array_keys($schemas));
@@ -70,6 +75,7 @@ $rows      = $rows ?? null;
 $name      = (string)($name ?? 'blocks');
 $actions   = $actions ?? [];
 $documents = $documents ?? null;
+$documentScope = $documentScope ?? null;
 $faults    = $faults ?? [];
 $id        = (string)($id ?? '');
 
@@ -119,16 +125,23 @@ $ceHint = function (array $f) use ($actions): string {
 // store's content root, «Entfernen». Its hidden input carries the editor's data-bf / data-bf-sub
 // like any input (no `name`: only the blocks JSON is posted). Inside a row `<template>` the
 // field's id is cloned with it; media-field.js gives a clone a fresh id at its click. Without a
-// store (`contentDocuments` not declared) the field stays a plain id input below. The picker root
-// is asked once, and only when a `document` field renders (the store may create its place then).
+// store (`contentDocuments` not declared) the field stays a plain id input below. With a
+// `documentScope` the field names its area; the slot key is the one of the card being rendered, set by
+// $ceBlock, so a list row and its `<template>` carry it too. Without one the picker root is asked once,
+// and only when a `document` field renders (the store may create its place then).
 $ceDocRoot  = null;
-$ceDocument = function (array $f, mixed $value, string $bfAttr, string $error) use ($documents, &$ceDocRoot): string {
-    $ceDocRoot ??= $documents->pickerRoot();
+$ceSlotKey  = null;
+$ceDocument = function (array $f, mixed $value, string $bfAttr, string $error) use ($documents, $documentScope, &$ceDocRoot, &$ceSlotKey): string {
+    $place = match ($documentScope) {
+        null    => ['root' => $ceDocRoot ??= $documents->pickerRoot()],
+        ''      => ['locked' => 'Nach dem ersten Speichern wählbar'],
+        default => ['area' => ['slug' => $documentScope, 'slot' => $ceSlotKey]],
+    };
     $key = (string)($f['key'] ?? '');
     return $this->partial('partials/mediaField', [
         'value'      => is_scalar($value) ? (string)$value : '',
         'label'      => (string)($f['label'] ?? $key),
-        'root'       => $ceDocRoot,
+        ...$place,
         'accept'     => is_string($f['accept'] ?? null) ? $f['accept'] : '',
         'public'     => ($f['public'] ?? true) !== false,
         'required'   => !empty($f['required']),
@@ -283,7 +296,8 @@ $ceField = function (array $f, array $values, array $faults = []) use ($ceInput,
 // A full block card (header tools + body fields). $values = the block's data.
 // With $slot (fixed mode) the card is fixed: slot label, no move/remove tools.
 // $faults = the block's: one without a field of this schema (a plain text) stands at the card.
-$ceBlock = function (string $type, array $schema, array $values, ?array $slot = null, array $faults = []) use ($ceField, $types, $descriptions, $ceInvalid, $ceWrapper, $ceError, $ceMessage): string {
+$ceBlock = function (string $type, array $schema, array $values, ?array $slot = null, array $faults = []) use ($ceField, $types, $descriptions, $ceInvalid, $ceWrapper, $ceError, $ceMessage, &$ceSlotKey): string {
+    $ceSlotKey = $slot['key'] ?? null;
     $faults = array_map(static fn(mixed $fault): array => is_array($fault) ? $fault : ['message' => (string)$fault], $faults);
     $keys   = array_map(static fn(array $f): string => (string)($f['key'] ?? ''), $schema);
     $error  = $ceMessage(array_filter($faults, static fn(array $fault): bool => !in_array($fault['field'] ?? null, $keys, true)));
