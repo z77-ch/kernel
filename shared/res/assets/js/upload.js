@@ -1089,8 +1089,10 @@ _Z77.upload = (function () {
     // A window or a region brings its own markup (ADR-047): bind what arrives.
     if (_Z77.core && _Z77.core.fetch) {
         _Z77.core.fetch.registerCommand('bind-upload', function (cmd) {
-            bind(cmd.selector ? document.querySelector(cmd.selector) : document);
-            bindInline(cmd.selector ? document.querySelector(cmd.selector) : document);
+            // «The popup body» is that of the dialog in front (the popup stack).
+            var scope = cmd.selector ? _Z77.core.popup.find(cmd.selector) : document;
+            bind(scope);
+            bindInline(scope);
         });
     }
 

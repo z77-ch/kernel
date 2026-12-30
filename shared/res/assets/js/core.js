@@ -5,6 +5,7 @@
  *
  *   [data-z77-popup]              <dialog> root for the popup channel
  *   [data-z77-popup-body]         injection target inside the popup
+ *   [data-z77-popup-level]        a further popup dialog, built by core.js above a covered popup
  *   [data-popup-close]            any clickable closes the popup (× and Esc too — asked first while its
  *                                 save form holds unsaved changes, see «dirty forms»)
  *   [data-popup-help]             the popup's «?» — shown only when a help applies to its fields (see «help»)
@@ -204,41 +205,123 @@ _Z77.core.message = (function () {
     return { show: show, wireExisting: wireExisting };
 })();
 
-/* ── popup channel ──────────────────────────────────────────────────────── */
+/* ── popup channel ──────────────────────────────────────────────────────────
+ * The page has ONE popup root (the skeleton's). A popup always opens above what is on the screen
+ * (the popup stack, ADR-047 addendum 2026-12-30): when a window stands over the popup in use, the
+ * answer goes into a FURTHER modal dialog on top ([data-z77-popup-level]) and the popup below keeps
+ * its content, its typed values and its window. Without such a window the answer is written into
+ * the popup in use. «The popup» means the topmost dialog everywhere: show, close, Esc, the dirty
+ * question, `close-modal`, the body a command names. There is no limit and no counter — a dialog
+ * is added only when the topmost one is covered, so a repeated answer never adds twice.
+ */
 _Z77.core.popup = (function () {
-    function _root() { return document.querySelector('[data-z77-popup]'); }
-    function _body() {
-        var root = _root();
-        return root ? root.querySelector('[data-z77-popup-body]') : null;
+    var _levels = [];   // the further dialogs, from below to the top
+
+    function _base() { return document.querySelector('[data-z77-popup]'); }
+
+    /* The further dialog on top, or null. One that is closed but not yet removed does not count. */
+    function _topLevel() {
+        for (var i = _levels.length - 1; i >= 0; i--) {
+            if (_levels[i].open) return _levels[i];
+        }
+        return null;
+    }
+
+    /* The popup in use: the topmost dialog. A script that waits for «its» dialog to close listens here. */
+    function root() { return _topLevel() || _base(); }
+
+    /* Resolves a command's selector: one that names the popup body means the body in front. */
+    function find(selector) {
+        var level = selector.indexOf('[data-z77-popup-body]') !== -1 ? _topLevel() : null;
+        return (level && level.querySelector(selector)) || document.querySelector(selector);
+    }
+
+    /* A window stands over this popup, so its content cannot be used. A root that is no dialog (the
+     * bare page) never counts as covered yet: popup-stack-bauplan.md stage 3. */
+    function _covered(el) { return !!el && !!el.open && _hasWindow(el); }
+
+    /* The dialog a further one is copied from; null: none, and the answer goes where it always went. */
+    function _pattern() {
+        var base = _base();
+        return base && typeof base.showModal === 'function' && base.querySelector('[data-z77-popup-body]') ? base : null;
+    }
+
+    /* Copies the frame and the corner controls, never the content or what stands over it. */
+    function _chrome(node) {
+        var copy = node.cloneNode(false);
+        ['id', 'open', 'inert', 'data-fullscreen'].forEach(function (name) { copy.removeAttribute(name); });
+        if (node.hasAttribute('data-z77-popup-body')) return copy;
+        Array.prototype.forEach.call(node.childNodes, function (child) {
+            if (child.nodeType === 1 && child.matches('[data-z77-windows], [data-z77-help], [data-z77-menu]')) return;
+            copy.appendChild(child.nodeType === 1 ? _chrome(child) : child.cloneNode(false));
+        });
+        return copy;
+    }
+
+    /* A further dialog on top. In <body> after the others: `showModal()` puts it into the top layer. */
+    function _addLevel() {
+        var pattern = _pattern();
+        if (!pattern) return null;
+        var level = _chrome(pattern);
+        level.setAttribute('data-z77-popup-level', '');
+        level._z77RefreshFrom = _refreshNext;
+        _refreshNext = null;
+        _bindRoot(level);
+        _levels.push(level);
+        document.body.appendChild(level);
+        return level;
+    }
+
+    /* After a dialog closed: those above it close too, a further one leaves the document — once
+     * every `close` listener has run (its windows, the help, a module's script). */
+    function _afterClose(el) {
+        var at = _levels.indexOf(el);
+        _levels.slice(at + 1).forEach(function (above) { if (above.open) above.close(); });
+        if (at === -1) return;
+        _levels.splice(at, 1);
+        setTimeout(function () { el.remove(); }, 0);
+        _focusBelow();
+    }
+
+    /* The browser gives the focus back to what had it when the dialog opened. The button that asked
+     * for the dialog was locked while its request ran (busy guard) and had lost it: then the window
+     * in front takes it, as when a window above it closes. */
+    function _focusBelow() {
+        var below = root();
+        if (!_covered(below) || below.contains(document.activeElement)) return;
+        var wins = _Z77.core.windows.all().filter(function (w) { return below.contains(w); });
+        (wins.filter(function (w) { return w.classList.contains('is-front'); })[0] || wins[wins.length - 1]).focus();
     }
 
     function show(html, sourceUrl) {
-        var root = _root();
-        var body = _body();
-        if (!root || !body) return;
+        var el = root();
+        if (_covered(el)) el = _addLevel() || el;
+        var body = el ? el.querySelector('[data-z77-popup-body]') : null;
+        if (!body) return;
         body.innerHTML = html;
         _Z77.core.wire(body, sourceUrl);
         _bindCheckUrl(body);
-        if (typeof root.showModal === 'function') {
-            if (!root.open) root.showModal();
+        if (typeof el.showModal === 'function') {
+            if (!el.open) el.showModal();
         }
         // The help above the dialog (ui-patterns U2): an open help moves into it, and the «?» in
         // its corner shows only where a help applies to fields (a plain question has none).
         _Z77.core.help.follow();
-        var helpBtn = root.querySelector('[data-popup-help]');
+        var helpBtn = el.querySelector('[data-popup-help]');
         if (helpBtn) helpBtn.hidden = !_Z77.core.help.appliesTo(body);
     }
 
     /* Closes the popup. A user's close (× / [data-popup-close], Esc) of a dialog whose save form
      * holds unsaved changes asks first — the windows' question («dirty forms», owner 2026-12-08,
      * POPUP-ESC-001 amended); untouched, or a short confirm (no form[data-dirty]), it closes at
-     * once. `force` (a save's `close-modal`) never asks. Returns whether it closed. */
+     * once. `force` (a save's `close-modal`) never asks. Closes the topmost dialog only. Returns
+     * whether it closed. */
     function close(force) {
-        var root = _root();
-        if (!root) return false;
-        if (!force && root.open && !_Z77.core.dirty.confirmDiscard(root)) return false;
-        root.removeAttribute('data-fullscreen'); // reset so the next popup opens normal
-        if (root.open && typeof root.close === 'function') root.close();
+        var el = root();
+        if (!el) return false;
+        if (!force && el.open && !_Z77.core.dirty.confirmDiscard(el)) return false;
+        el.removeAttribute('data-fullscreen'); // reset so the next popup opens normal
+        if (el.open && typeof el.close === 'function') el.close();
         return true;
     }
 
@@ -251,12 +334,17 @@ _Z77.core.popup = (function () {
      * (saved, cancelled, Esc), that fetch region — in the trigger's window, else the page —
      * reloads from its `data-fetch-region-src`, its own fields' values riding along (the user's
      * current choice stays). First user: the order's «Debitor anpassen» → «Zahlungskonditionen»
-     * (2026-10-18). The region reloads read-only; nothing is saved by it. */
-    var _refreshFrom = null;
-    function refreshOnClose(trigger) { _refreshFrom = trigger; }
-    function _refreshAfterClose() {
-        var trigger = _refreshFrom;
-        _refreshFrom = null;
+     * (2026-10-18). The region reloads read-only; nothing is saved by it. Each dialog keeps its own
+     * trigger: closing a further dialog does not reload what waits for the popup below. */
+    var _refreshNext = null;   // the popup in use is covered: the trigger of the dialog that will open above it
+    function refreshOnClose(trigger) {
+        var el = root();
+        if (_covered(el)) _refreshNext = trigger;
+        else if (el) el._z77RefreshFrom = trigger;
+    }
+    function _refreshAfterClose(el) {
+        var trigger = el._z77RefreshFrom;
+        el._z77RefreshFrom = null;
         if (!trigger || !trigger.isConnected) return;
         var name = trigger.getAttribute('data-popup-refresh');
         var scope = _Z77.core.windows.of(trigger) || document;
@@ -269,11 +357,9 @@ _Z77.core.popup = (function () {
         _Z77.core.region.load(region, url.toString());
     }
 
-    function bindBackdrop() {
-        var root = _root();
-        if (!root || root._z77PopupBound) return;
-        root._z77PopupBound = true;
-        root.addEventListener('close', _refreshAfterClose);
+    /* The listeners of one dialog — the page's popup and every further one. */
+    function _bindRoot(root) {
+        root.addEventListener('close', function () { _refreshAfterClose(root); _afterClose(root); });
         // No close-on-backdrop-click: an edit is only discarded via the explicit
         // cancel control ([data-popup-close]) so a stray click — or a text
         // selection dragged onto the backdrop — never loses the form.
@@ -283,27 +369,42 @@ _Z77.core.popup = (function () {
             if (e.target.closest('[data-popup-fullscreen]')) { root.toggleAttribute('data-fullscreen'); return; }
             if (e.target.closest('[data-popup-close]') && !e.target.closest('[data-z77-window]')) close();
         });
-        // The native Esc of the dialog («dirty forms»): with unsaved changes it is taken before
-        // the browser closes the dialog — the question, and only a «yes» closes. A keydown
-        // prevented by a control that used it (a tree picker's popover, the context menu) or by
-        // the windows (one stands over the dialog, WIN-002) is not ours. Untouched, the
-        // browser's own Esc closes as before. On the document's bubble phase: after those.
-        document.addEventListener('keydown', function (e) {
-            if (e.key !== 'Escape' || e.defaultPrevented || !root.open || _hasWindow(root)) return;
-            if (!_Z77.core.dirty.isDirty(root)) return;
-            e.preventDefault();
-            close();
-        });
-        // A close request that comes without that keydown (another device's back gesture): the
-        // same question, as far as the browser lets the dialog stay (`cancelable`).
+        // A close request that comes without the Escape keydown below (another device's back
+        // gesture): the same question, as far as the browser lets the dialog stay (`cancelable`).
+        // A dialog with a further one above it stays: the request is for the one in front.
         root.addEventListener('cancel', function (e) {
-            if (e.defaultPrevented || !e.cancelable || _hasWindow(root) || !_Z77.core.dirty.isDirty(root)) return;
+            if (e.defaultPrevented || !e.cancelable) return;
+            if (_levels.length && _levels[_levels.length - 1] !== root) { e.preventDefault(); return; }
+            if (_hasWindow(root) || !_Z77.core.dirty.isDirty(root)) return;
             e.preventDefault();
             close();
         });
     }
 
-    return { show: show, close: close, bindBackdrop: bindBackdrop, refreshOnClose: refreshOnClose };
+    function bindBackdrop() {
+        var base = _base();
+        if (!base || base._z77PopupBound) return;
+        base._z77PopupBound = true;
+        _bindRoot(base);
+        // The native Esc of the dialog («dirty forms»): with unsaved changes it is taken before
+        // the browser closes the dialog — the question, and only a «yes» closes. A keydown
+        // prevented by a control that used it (a tree picker's popover, the context menu) or by
+        // the windows (one stands over the dialog, WIN-002) is not ours. Untouched, the
+        // browser's own Esc closes as before. On the document's bubble phase: after those.
+        // A further dialog's Esc is always taken: the browser may group dialogs that were opened
+        // without a click between them and close them all at once — one layer per press (owner
+        // 2026-12-30). An open popover keeps its own Esc.
+        document.addEventListener('keydown', function (e) {
+            if (e.key !== 'Escape' || e.defaultPrevented) return;
+            var level = _topLevel(), el = level || base;
+            if (!el.open || _hasWindow(el)) return;
+            if (level ? _Z77.core.windows.popoverOpen() : !_Z77.core.dirty.isDirty(el)) return;
+            e.preventDefault();
+            close();
+        });
+    }
+
+    return { show: show, close: close, bindBackdrop: bindBackdrop, refreshOnClose: refreshOnClose, root: root, level: _topLevel, find: find };
 })();
 
 /* ── clipboard channel ──────────────────────────────────────────────────────
@@ -994,17 +1095,18 @@ _Z77.core.fetch = (function () {
     });
     // HTML from a window's own request that declares itself a window's content
     // ([data-window] — a re-rendered form with its errors, the read view again) fills that
-    // window; any other HTML is a popup (a confirmation stays a modal above the windows).
+    // window; any other HTML is a popup (a modal above the windows, also above those that stand
+    // over an open popup — the popup stack).
     registerEnvelopeHandler('html', function (html, _env, sourceUrl, ctx) {
         var win = ctx && ctx.window ? _Z77.core.windows.byId(ctx.window) : null;
         if (win && /\sdata-window="/.test(html)) { _Z77.core.windows.fill(win, html, sourceUrl); return; }
         _Z77.core.popup.show(html, sourceUrl);
     });
     // A window's answer marks the fields of THAT window — the same name may stand on the page
-    // behind it or in another window.
+    // behind it or in another window; so does a further popup dialog's (the popup below it).
     registerEnvelopeHandler('fields', function (fields, _env, _src, ctx) {
         if (!fields) return;
-        var scope = (ctx && ctx.window ? _Z77.core.windows.byId(ctx.window) : null) || document;
+        var scope = (ctx && ctx.window ? _Z77.core.windows.byId(ctx.window) : null) || _Z77.core.popup.level() || document;
         Object.keys(fields).forEach(function (name) {
             var info = fields[name];
             if (info && info.valid === false) {
@@ -1289,7 +1391,7 @@ _Z77.core.fetch = (function () {
             _Z77.core.message.show('error', _Z77.core.i18n.t('js.scriptLoadError', 'Script konnte nicht geladen werden') + ': ' + p.src);
             return;
         }
-        var scope = p.scope ? document.querySelector(p.scope) : document;
+        var scope = p.scope ? _Z77.core.popup.find(p.scope) : document;
         if (_loadedScripts[p.src] === true) {
             _runInit(p.init, scope);
             return;
@@ -2124,7 +2226,7 @@ _Z77.core.windows = (function () {
     }
 
     // `topHost`: the help places itself where a window would open (ui-patterns U2, 2026-12-07).
-    return { open: open, openNode: openNode, load: load, reload: reload, formUrl: formUrl, fill: fill, close: close, front: front, byId: byId, of: of, scope: scope, all: all, bind: bind, topHost: _topHost };
+    return { open: open, openNode: openNode, popoverOpen: _popoverOpen, load: load, reload: reload, formUrl: formUrl, fill: fill, close: close, front: front, byId: byId, of: of, scope: scope, all: all, bind: bind, topHost: _topHost };
 })();
 
 /* ── help (ADR-048) ────────────────────────────────────────────────────────
@@ -2250,7 +2352,9 @@ _Z77.core.help = (function () {
 
     /* The help of a window, or outside a window: the open modal dialog's own (the 2FA dialog),
      * else the page's — the first template outside any window. Neither may lie inside a window,
-     * and the stale content of a CLOSED dialog (the popup keeps its last body) offers none. */
+     * and the stale content of a CLOSED dialog (the popup keeps its last body) offers none. A
+     * further popup dialog without a help takes the page's, never that of the popup below it
+     * (owner 2026-12-30). */
     function _templateIn(win) {
         if (win) return win.querySelector('.z77-window__body template[data-help]');
         var host = _Z77.core.windows.topHost();
@@ -2258,7 +2362,9 @@ _Z77.core.help = (function () {
         for (var s = 0; s < scopes.length; s++) {
             var all = scopes[s].querySelectorAll('template[data-help]');
             for (var i = 0; i < all.length; i++) {
-                if (!_Z77.core.windows.of(all[i]) && !all[i].closest('dialog:not([open])')) return all[i];
+                if (_Z77.core.windows.of(all[i]) || all[i].closest('dialog:not([open])')) continue;
+                if (scopes[s] === document && host.hasAttribute('data-z77-popup-level') && all[i].closest('dialog')) continue;
+                return all[i];
             }
         }
         return null;
