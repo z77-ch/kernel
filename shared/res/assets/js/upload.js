@@ -859,11 +859,17 @@ _Z77.upload = (function () {
         // to read. A `replace-html` of a region OUTSIDE the rows (a list beside the upload)
         // still runs, so the files that did get through show up (owner 2026-11-13: one ZIP
         // refused, the XML imported, and the list stayed empty until F5).
+        // `always: true` on a command (opt-in, the DMS video window, 2026-12-29): it runs for the
+        // files that did arrive although another one was refused; what it shows must then keep
+        // the refused rows readable. A command without the mark behaves as before.
         var commands = this.commands;
         this.commands = [];
         if (failed > 0) {
             var self = this;
-            commands = commands.filter(function (cmd) { return self.leavesRows(cmd); });
+            commands = commands.filter(function (cmd) {
+                if (cmd && cmd.always === true) return true;
+                return self.leavesRows(cmd);
+            });
         }
         if (commands.length && _Z77.core && _Z77.core.fetch) {
             _Z77.core.fetch.handleEnvelope({ commands: commands }, this.form.getAttribute('action'));
