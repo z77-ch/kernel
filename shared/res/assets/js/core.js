@@ -6,6 +6,7 @@
  *   [data-z77-popup]              <dialog> root for the popup channel
  *   [data-z77-popup-body]         injection target inside the popup
  *   [data-z77-popup-level]        a further popup dialog, built by core.js above a covered popup
+ *   [data-z77-popup-pattern]      closed <dialog> a further one is copied from, on a page whose popup root is no dialog
  *   [data-popup-close]            any clickable closes the popup (× and Esc too — asked first while its
  *                                 save form holds unsaved changes, see «dirty forms»)
  *   [data-popup-help]             the popup's «?» — shown only when a help applies to its fields (see «help»)
@@ -236,20 +237,27 @@ _Z77.core.popup = (function () {
         return (level && level.querySelector(selector)) || document.querySelector(selector);
     }
 
-    /* A window stands over this popup, so its content cannot be used. A root that is no dialog (the
-     * bare page) never counts as covered yet: popup-stack-bauplan.md stage 3. */
-    function _covered(el) { return !!el && !!el.open && _hasWindow(el); }
+    function _isDialog(el) { return typeof el.showModal === 'function'; }
 
-    /* The dialog a further one is copied from; null: none, and the answer goes where it always went. */
+    /* A window stands over this popup, so its content cannot be used. A root that is no dialog (the
+     * bare page of the page editor) is the page itself: the windows over it stand in <body>. */
+    function _covered(el) {
+        if (!el) return false;
+        return _isDialog(el) ? !!el.open && _hasWindow(el) : !!document.querySelector('body > [data-z77-windows] > [data-z77-window]');
+    }
+
+    /* The dialog a further one is copied from: the page's popup, or the closed pattern beside a root
+     * that is no dialog. null: none, and the answer goes where it always went. */
     function _pattern() {
         var base = _base();
-        return base && typeof base.showModal === 'function' && base.querySelector('[data-z77-popup-body]') ? base : null;
+        var el = base && _isDialog(base) ? base : document.querySelector('[data-z77-popup-pattern]');
+        return el && _isDialog(el) && el.querySelector('[data-z77-popup-body]') ? el : null;
     }
 
     /* Copies the frame and the corner controls, never the content or what stands over it. */
     function _chrome(node) {
         var copy = node.cloneNode(false);
-        ['id', 'open', 'inert', 'data-fullscreen'].forEach(function (name) { copy.removeAttribute(name); });
+        ['id', 'open', 'inert', 'data-fullscreen', 'data-z77-popup-pattern'].forEach(function (name) { copy.removeAttribute(name); });
         if (node.hasAttribute('data-z77-popup-body')) return copy;
         Array.prototype.forEach.call(node.childNodes, function (child) {
             if (child.nodeType === 1 && child.matches('[data-z77-windows], [data-z77-help], [data-z77-menu]')) return;
@@ -263,6 +271,7 @@ _Z77.core.popup = (function () {
         var pattern = _pattern();
         if (!pattern) return null;
         var level = _chrome(pattern);
+        level.setAttribute('data-z77-popup', '');
         level.setAttribute('data-z77-popup-level', '');
         level._z77RefreshFrom = _refreshNext;
         _refreshNext = null;
@@ -288,8 +297,11 @@ _Z77.core.popup = (function () {
      * in front takes it, as when a window above it closes. */
     function _focusBelow() {
         var below = root();
-        if (!_covered(below) || below.contains(document.activeElement)) return;
-        var wins = _Z77.core.windows.all().filter(function (w) { return below.contains(w); });
+        if (!_covered(below)) return;
+        var host = _isDialog(below) ? below : document.body, active = document.activeElement;
+        // Without a focus the document names <body>, the host of the windows over the bare page.
+        if (host.contains(active) && active !== document.body) return;
+        var wins = _Z77.core.windows.all().filter(function (w) { return host.contains(w); });
         (wins.filter(function (w) { return w.classList.contains('is-front'); })[0] || wins[wins.length - 1]).focus();
     }
 

@@ -23,7 +23,7 @@
  *   input[type=checkbox][data-upload-image-adjust]   «each image adjusted»: a transparent
  *                                         picture into an opaque target is sent
  *   [data-upload-zone] [data-upload-list] [data-upload-summary] [data-upload-bar]
- *   [data-upload-count] [data-upload-submit]
+ *   [data-upload-count] [data-upload-closing] [data-upload-submit]
  *   [data-upload-label] [data-upload-running]   the `cell` button's label, and its «3 / 20»
  *
  * THE `cell` SHAPE RUNS ITS QUEUE IN A WINDOW (UPLOAD-DIALOG-001, owner 2026-11-17): twenty
@@ -87,6 +87,10 @@ _Z77.upload = (function () {
         var s = typeof _Z77 !== 'undefined' && _Z77.core && _Z77.core.i18n ? _Z77.core.i18n.t(key, fallback) : fallback;
         if (params) Object.keys(params).forEach(function (p) { s = s.split('{$' + p + '}').join(String(params[p])); });
         return s;
+    }
+    /** Has this file ended, whatever became of it? The ONE notion the run, its bar and its count share. */
+    function _settled(item) {
+        return ['checking', 'queued', 'running', 'asking'].indexOf(item.state) === -1;
     }
     function _bytes(n) {
         if (n >= 1024 * 1024) {
@@ -257,7 +261,9 @@ _Z77.upload = (function () {
         this.bar      = form.querySelector('[data-upload-bar]');
         this.count    = form.querySelector('[data-upload-count]');
         this.badge    = form.querySelector('[data-upload-running]');
-        this.items    = [];
+        this.closing  = form.querySelector('[data-upload-closing]');
+        this.items    = [];     // every row listed
+        this.run      = [];     // the rows of the current run — what the bar, the count and `done()` judge
         this.running  = 0;
         this.commands = [];
         this.announced = false;  // the run's summary flash is out — `done()` is reached twice
@@ -268,9 +274,7 @@ _Z77.upload = (function () {
 
     /** Is a file of this run still waiting, uploading or asking? */
     Uploader.prototype.pending = function () {
-        return this.items.some(function (item) {
-            return item.state === 'checking' || item.state === 'queued' || item.state === 'running' || item.state === 'asking';
-        });
+        return this.items.some(function (item) { return !_settled(item); });
     };
 
     /**
@@ -452,14 +456,25 @@ _Z77.upload = (function () {
             this.items.forEach(function (item) { self.cancel(item); });
         }
 
-        // A new run: its summary is still owed. Set AFTER the cancels above, whose `finish()`
-        // would otherwise announce the previous run once more.
+        // The last run is announced: a new one begins with rows of its own (UPLOAD-RUN-001) — the
+        // earlier rows stay listed and readable, they count for nothing any more. Files added while
+        // a run lasts join it. Set AFTER the cancels above, whose `finish()` would otherwise
+        // announce the previous run once more.
+        if (this.announced) this.run = [];
         this.announced = false;
+        if (this.closing) this.closing.hidden = true;
+
+        // Before the refusals below: a run of refused files alone ends inside this call.
+        this.list.hidden    = false;
+        this.summary.hidden = false;
+        this.form.classList.add('is-busy');
+        this.form.classList.remove('is-done');
 
         var added = list.map(function (file) {
             var item = { file: file, state: 'queued', loaded: 0, xhr: null };
             item.row = self.row(item);
             self.items.push(item);
+            self.run.push(item);
             self.list.appendChild(item.row.el);
             return item;
         });
@@ -476,10 +491,6 @@ _Z77.upload = (function () {
             }
         });
 
-        this.list.hidden    = false;
-        this.summary.hidden = false;
-        this.form.classList.add('is-busy');
-        this.form.classList.remove('is-done');
         this.show();
         this.pump();
         this.paint();
@@ -679,8 +690,9 @@ _Z77.upload = (function () {
      * One file's answer → its row. The house envelope (fetch.md «envelope structure»):
      * `status` plus optional `data` / `flashes` / `messages` / `commands`. Two statuses are
      * this component's own, and the Drive has used them since 2026-07: `duplicate`
-     * (identical bytes already there — nothing to do, not an error) and `conflict` (same
-     * name, other bytes — the endpoint's rule decides).
+     * (identical bytes already there — nothing stored, not an error; its commands run at the end of
+     * the run like a success's, and `data.reason` stands under the row when the existing file cannot be
+     * used) and `conflict` (same name, other bytes — the endpoint's rule decides).
      */
     Uploader.prototype.settle = function (item, httpStatus, answer) {
         var self    = this;
@@ -705,6 +717,12 @@ _Z77.upload = (function () {
             this.keepCommands(answer.commands);
             this.finish(item, 'error', message || _tr('js.upload.notSaved', 'nicht gespeichert'));
         } else if (answer.status === 'duplicate') {
+            item.identical = true;   // the closing line tells it from a name that was not overwritten
+            if (typeof data.reason === 'string' && data.reason !== '') {
+                item.row.message.textContent = data.reason;
+                item.row.message.hidden = false;
+            }
+            this.keepCommands(answer.commands);   // the media picker takes the file that is there
             this.finish(item, 'skipped', message || _tr('js.upload.identical', 'identisch, schon vorhanden'));
         } else {
             // Commands BEFORE `finish()`: the last file's `finish()` reaches `done()`, which
@@ -774,7 +792,7 @@ _Z77.upload = (function () {
     };
 
     Uploader.prototype.cancel = function (item) {
-        if (item.state === 'done' || item.state === 'error') return;
+        if (_settled(item)) return;
         if (item.xhr) { item.xhr.abort(); }
         this.finish(item, 'cancelled', 'abgebrochen');
     };
@@ -806,27 +824,58 @@ _Z77.upload = (function () {
         if (this.running === 0) this.done();
     };
 
-    /** The run's own line: the overall bar plus «2 von 3». */
+    /**
+     * The run's own line: the overall bar plus «2 von 3», both over the rows of THIS run. A settled
+     * file counts full in the bar, a cancelled one too (UPLOAD-RUN-001): the bar shows what is left
+     * to wait for. A running one never more than its size — the bytes sent include the form around it.
+     */
     Uploader.prototype.paint = function () {
-        var total = this.items.reduce(function (sum, item) { return sum + item.file.size; }, 0);
-        var moved = this.items.reduce(function (sum, item) {
-            return sum + (item.state === 'done' || item.state === 'error' || item.state === 'skipped'
-                ? item.file.size
-                : item.loaded);
+        var files = this.run.length;
+        var total = this.run.reduce(function (sum, item) { return sum + item.file.size; }, 0);
+        var moved = this.run.reduce(function (sum, item) {
+            return sum + (_settled(item) ? item.file.size : Math.min(item.loaded, item.file.size));
         }, 0);
-        var settled = this.items.filter(function (item) { return item.state !== 'checking' && item.state !== 'queued' && item.state !== 'running' && item.state !== 'asking'; }).length;
+        var settled = this.run.filter(_settled).length;
 
-        if (this.bar)   this.bar.style.width = (total > 0 ? Math.round(moved / total * 100) : 0) + '%';
+        // `total` is 0 for a run of empty files, all refused: through as well.
+        if (this.bar)   this.bar.style.width = (settled === files ? 100 : Math.round(moved / (total || 1) * 100)) + '%';
         // «nicht schliessen» means the PAGE — in the window it would read as the window, which
         // may be closed: the run goes on behind it.
-        if (this.count) this.count.textContent = _tr('js.upload.count', '{$done} von {$total}', { done: settled, total: this.items.length })
-            + (settled < this.items.length && !this.panel ? _tr('js.upload.keepOpen', ' · nicht schliessen') : '');
-        if (this.badge) this.badge.textContent = settled + ' / ' + this.items.length;
+        if (this.count) this.count.textContent = _tr('js.upload.count', '{$done} von {$total}', { done: settled, total: files })
+            + (settled < files && !this.panel ? _tr('js.upload.keepOpen', ' · nicht schliessen') : '');
+        if (this.badge) this.badge.textContent = settled + ' / ' + files;
     };
 
     /**
-     * The run is through: the summary flash. It counts, it does not repeat the rows — the
-     * reason per file stands at its name, and a flash that lists four messages is a wall.
+     * What became of a run in which not every file got through or was refused: «Nichts Neues
+     * hochgeladen: 1 schon vorhanden, 1 abgebrochen» (UPLOAD-RUN-001). '' = nothing to add: a plain
+     * success is said by the flash and the rows, a refusal by its lasting flash and its row.
+     */
+    Uploader.prototype.outcome = function () {
+        var run   = this.run;
+        var count = function (test) { return run.filter(test).length; };
+        var same  = count(function (i) { return i.state === 'skipped' && i.identical; });
+        var kept  = count(function (i) { return i.state === 'skipped' && !i.identical; });
+        var gone  = count(function (i) { return i.state === 'cancelled'; });
+        if (same + kept + gone === 0) return '';
+
+        var ok   = count(function (i) { return i.state === 'done'; });
+        var bad  = count(function (i) { return i.state === 'error'; });
+        var what = [];
+        if (ok)   what.push(_tr('js.upload.closingDone', '{$count} hochgeladen', { count: ok }));
+        if (same) what.push(_tr('js.upload.closingIdentical', '{$count} schon vorhanden', { count: same }));
+        if (kept) what.push(_tr('js.upload.closingKept', '{$count} nicht überschrieben', { count: kept }));
+        if (gone) what.push(_tr('js.upload.closingCancelled', '{$count} abgebrochen', { count: gone }));
+        if (bad)  what.push(_tr('js.upload.closingNotSaved', '{$count} nicht gespeichert', { count: bad }));
+
+        return ok ? what.join(', ') : _tr('js.upload.closingNothing', 'Nichts Neues hochgeladen: {$what}', { what: what.join(', ') });
+    };
+
+    /**
+     * The run is through: the summary flash and the closing line beside the bar. They count, they
+     * do not repeat the rows — the reason per file stands at its name, and a flash that lists four
+     * messages is a wall. Judged by the rows of THIS run (UPLOAD-RUN-001): a file refused in an
+     * earlier run of the same open form neither counts nor holds back this run's commands.
      */
     Uploader.prototype.done = function () {
         var pending = this.pending();
@@ -839,11 +888,20 @@ _Z77.upload = (function () {
         this.form.classList.add('is-done');
         if (this.input) this.input.value = '';
 
-        var ok     = this.items.filter(function (i) { return i.state === 'done'; }).length;
-        var failed = this.items.filter(function (i) { return i.state === 'error'; }).length;
+        var ok     = this.run.filter(function (i) { return i.state === 'done'; }).length;
+        var failed = this.run.filter(function (i) { return i.state === 'error'; }).length;
+        var line   = this.outcome();
+        if (this.closing) {
+            this.closing.textContent = line;
+            this.closing.hidden      = line === '';
+        }
 
         if (_Z77.core && _Z77.core.flash) {
-            if (failed === 0) {
+            if (failed === 0 && ok === 0) {
+                // Nothing stored: the line says it for as long as the rows stand. Where nobody can
+                // see it (the `cell` window was closed, a partial without the line) a flash does.
+                if (!this.closing || this.closing.getClientRects().length === 0) _Z77.core.flash.show('info', line);
+            } else if (failed === 0) {
                 _Z77.core.flash.show('success', ok === 1 ? _tr('js.upload.flashOne', 'Datei hochgeladen') : _tr('js.upload.flashMany', '{$count} Dateien hochgeladen', { count: ok }));
             } else {
                 _Z77.core.flash.show('error', failed === 1

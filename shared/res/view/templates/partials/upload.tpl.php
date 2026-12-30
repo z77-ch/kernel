@@ -116,12 +116,13 @@ $before  = $shape === 'cell' && $policy->before !== '' ? ' data-window-open="' .
     <?php endif; ?>
 
     <?php // The queue: written by the script, empty (and hidden) until files are chosen. A
-          // row carries name, progress and outcome; the summary carries the overall bar. The
-          // `cell` shape moves both into its window on bind. ?>
+          // row carries name, progress and outcome; the summary carries the overall bar, «2 von 3» and, once a
+          // run is through, the line that says what became of it (UPLOAD-RUN-001). The `cell` shape moves both into its window on bind. ?>
     <ul class="z77-upload__list" data-upload-list hidden></ul>
     <p class="z77-upload__summary" data-upload-summary hidden>
         <span class="z77-upload__bar" aria-hidden="true"><span class="z77-upload__bar-fill" data-upload-bar></span></span>
         <span class="z77-upload__count" data-upload-count></span>
+        <span class="z77-upload__closing" data-upload-closing role="status" hidden></span>
     </p>
 
     <?php // Without the script this is the only way to send; with it, it is removed on bind. ?>

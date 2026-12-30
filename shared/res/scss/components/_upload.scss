@@ -285,9 +285,11 @@
 
 // ── the run's own line ────────────────────────────────────────────────────
 
+// Wraps: the closing line takes the line below where bar, count and sentence do not fit.
 .z77-upload__summary {
     display: flex;
-    gap: 10px;
+    flex-wrap: wrap;
+    gap: 2px 10px;
     align-items: center;
     margin: 0;
     font-size: 1rem;
@@ -295,7 +297,7 @@
 }
 
 .z77-upload__bar {
-    flex: 1 1 auto;
+    flex: 1 1 8rem;
     height: 6px;
     overflow: hidden;
     border-radius: 3px;
@@ -311,6 +313,14 @@
 }
 
 .z77-upload__count { font-variant-numeric: tabular-nums; }
+
+// What became of the run («Nichts Neues hochgeladen: 1 schon vorhanden») — the one thing here
+// that is a result and not a measure, so it is not muted.
+.z77-upload__closing {
+    min-width: 0;
+    color: var(--z77-up-text, inherit);
+    overflow-wrap: anywhere;
+}
 
 // ── states ───────────────────────────────────────────────────────────────
 
