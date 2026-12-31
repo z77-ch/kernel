@@ -559,7 +559,9 @@ _Z77.upload = (function () {
 
     /**
      * Start one file. A module's field provider runs FIRST (it may have to decode a video
-     * frame), and its failure is not the upload's: the file goes without the extras.
+     * frame), and its failure is not the upload's: the file goes without the extras. A cancel
+     * meanwhile gives the place in the queue free at once, as an XHR's abort does; what the
+     * provider still answers is dropped (UPLOAD-CANCEL-001).
      */
     Uploader.prototype.send = function (item, overwrite) {
         var self     = this;
@@ -571,10 +573,20 @@ _Z77.upload = (function () {
 
         if (!provider) { this.transmit(item, overwrite, null); return; }
 
+        item.xhr = {
+            abort: function () {
+                self.running--;
+                item.xhr = null;
+                self.pump();
+            }
+        };
         Promise.resolve()
             .then(function () { return provider(item.file, self.form); })
             .catch(function () { return null; })
-            .then(function (fields) { self.transmit(item, overwrite, fields); });
+            .then(function (fields) {
+                if (item.state === 'cancelled') return;
+                self.transmit(item, overwrite, fields);
+            });
     };
 
     Uploader.prototype.transmit = function (item, overwrite, extraFields) {
@@ -658,6 +670,7 @@ _Z77.upload = (function () {
             .then(function (answer) {
                 self.running--;
                 item.xhr = null;
+                if (item.state === 'cancelled') { self.pump(); return; }   // it answered all the same
                 self.settle(item, 200, answer || null);
             }, function (error) {
                 self.running--;
@@ -787,6 +800,7 @@ _Z77.upload = (function () {
         prompt.appendChild(yes);
         prompt.appendChild(no);
         item.row.el.appendChild(prompt);
+        item.prompt = prompt;
         item.row.text.textContent = 'Frage';
         this.paint();
     };
@@ -794,6 +808,7 @@ _Z77.upload = (function () {
     Uploader.prototype.cancel = function (item) {
         if (_settled(item)) return;
         if (item.xhr) { item.xhr.abort(); }
+        if (item.prompt) { item.prompt.remove(); }   // its «Ja» would send the file after all
         this.finish(item, 'cancelled', 'abgebrochen');
     };
 
