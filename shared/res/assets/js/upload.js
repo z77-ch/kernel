@@ -372,8 +372,9 @@ _Z77.upload = (function () {
         var width  = parseInt(hint.width, 10) || 0;
         var height = parseInt(hint.height, 10) || 0;
         var opaque = hint.opaque === true;
+        var skip   = Array.isArray(hint.skip) ? hint.skip : [];
 
-        return width || height || opaque ? { width: width, height: height, opaque: opaque } : null;
+        return width || height || opaque ? { width: width, height: height, opaque: opaque, skip: skip } : null;
     };
 
     /**
@@ -381,12 +382,14 @@ _Z77.upload = (function () {
      * target: a warning in the row's message line, the picture still goes. Transparent into an
      * opaque target: refused in its row with the way out — unless the form's
      * `[data-upload-image-adjust]` switch is on (the person then picks PNG or WebP per image).
-     * The row waits («wartet») meanwhile; a cancel while reading wins.
+     * The row waits («wartet») meanwhile; a cancel while reading wins. A kind of `hint.skip` is not
+     * read: the target takes it as it is, and it goes with the others.
      */
     Uploader.prototype.inspect = function (item, hint) {
         var self   = this;
         var adjust = this.form.querySelector('input[type=checkbox][data-upload-image-adjust]');
         var free   = !!(adjust && adjust.checked);
+        if (hint.skip.indexOf(item.file.name.split('.').pop().toLowerCase()) !== -1) return;
         item.state = 'checking';
 
         _head(item.file)

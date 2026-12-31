@@ -11,6 +11,8 @@ namespace Z77\Shared\Upload;
  *   - `opaque`            the target format carries no alpha (JPEG). A PNG or WebP with a
  *                         transparent pixel is NOT sent, unless a switch in the form marked
  *                         `data-upload-image-adjust` is on (the person picks the format per image).
+ *   - `skip`              extensions the hint is not asked of: the target takes such a file as it is
+ *                         (a GIF beside an image type), a warning would be wrong.
  *
  * The browser's reading is a courtesy, not the decision: the endpoint re-reads the picture
  * (`z77/imaging` `Probe`) and sets its own mark or refuses — a client without the script, or a
@@ -26,6 +28,8 @@ final class ImageHint
         public readonly ?int $width = null,
         public readonly ?int $height = null,
         public readonly bool $opaque = false,
+        /** @var list<string> lower case, without the dot */
+        public readonly array $skip = [],
     ) {
         if (($width !== null && $width < 1) || ($height !== null && $height < 1)) {
             throw new \InvalidArgumentException('ImageHint: a size must be at least 1 px.');
@@ -42,6 +46,7 @@ final class ImageHint
             'width'  => $this->width,
             'height' => $this->height,
             'opaque' => $this->opaque ? true : null,
+            'skip'   => $this->skip !== [] ? $this->skip : null,
         ], static fn (mixed $value): bool => $value !== null));
     }
 }
