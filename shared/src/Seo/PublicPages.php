@@ -6,6 +6,7 @@ use Z77\Core\Config\AuthRole;
 use Z77\Core\Services\LayoutManager;
 use Z77\Core\Services\ModuleManager;
 use Z77\Shared\Attributes\NoIndex;
+use Z77\Shared\Attributes\SlugRequired;
 use Z77\Shared\Entities\Navigation;
 use Z77\Shared\Libraries\Convention\Naming;
 use Z77\Shared\Repositories\NavigationRepository;
@@ -64,6 +65,12 @@ final class PublicPages
     public function exists(Navigation $page): bool
     {
         return method_exists($this->controllerOf($page), Naming::toActionMethod($page->getAction()));
+    }
+
+    /** True when the entry's own address is no page, only what stands below it ({@see SlugRequired}). The page must exist. */
+    public function isSlugRequired(Navigation $page): bool
+    {
+        return (new \ReflectionMethod($this->controllerOf($page), Naming::toActionMethod($page->getAction())))->getAttributes(SlugRequired::class) !== [];
     }
 
     /** True when the page is nothing for a search engine: a guest may not open it, or it carries {@see NoIndex}. */

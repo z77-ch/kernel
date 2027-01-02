@@ -52,7 +52,7 @@ final class LiveDoor
     }
 
     /** `$host` names the live site: the canonical host, with or without `www.`; always false when none is configured. */
-    public function isCanonicalHost(string $host): bool
+    private function isCanonicalHost(string $host): bool
     {
         $canonical = $this->canonicalHost();
 

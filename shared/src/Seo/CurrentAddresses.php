@@ -23,7 +23,8 @@ use Z77\Shared\Entities\NavigationAlias;
  * What answers but is not relevant is known as `unlisted`. Another address of the same page (`/` of the
  * start page, a second alias, `/de/…` of the default language) is known as its `spelling`: it is the
  * same page, so nobody has to decide about it. An entry whose controller or action the
- * code no longer has is not known at all: its address is gone.
+ * code no longer has is not known at all: its address is gone. Nor is the address of an action that
+ * answers only with a slug ({@see \Z77\Shared\Attributes\SlugRequired}): it is a 404.
  *
  * **Limit:** an action that answers 404 in one language only (a content document that exists in
  * German alone) cannot be seen from here; its module registers a source with `languages`.
@@ -87,7 +88,7 @@ final class CurrentAddresses
 
         $public = $this->modules->getPublicViewAreaKeys();
         foreach ($this->pages->all() as $page) {
-            if (!$this->pages->exists($page)) {
+            if (!$this->pages->exists($page) || $this->pages->isSlugRequired($page)) {
                 continue;
             }
             $area = $this->pages->areaOf($page);
