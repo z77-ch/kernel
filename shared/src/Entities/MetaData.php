@@ -60,6 +60,17 @@ class MetaData
      */
     private array $applicationLd = [];
 
+    /**
+     * The picture a shared link to the page shows: the id of a document in the store a module declares
+     * ({@see \Z77\Core\Libraries\Seo\PreviewImages}). What is printed decides {@see \Z77\Core\Libraries\Seo\PagePreview}.
+     */
+    #[Clean('int')]
+    private ?int $imageId = null;
+
+    /** What that picture shows, for people who cannot see it. */
+    #[Clean('text')]
+    private string $imageAlt = '';
+
     public function getId(): ?int { return $this->id; }
     public function getNavigationId(): ?int { return $this->navigationId; }
     public function getLanguage(): string { return $this->language; }
@@ -67,6 +78,8 @@ class MetaData
     public function getDescription(): string { return $this->description; }
     public function getThemeColor(): string { return $this->themeColor; }
     public function getApplicationLd(): array { return $this->applicationLd; }
+    public function getImageId(): ?int { return $this->imageId; }
+    public function getImageAlt(): string { return $this->imageAlt; }
 
     public function setNavigationId(?int $navigationId): void
     {
@@ -77,6 +90,12 @@ class MetaData
     public function setTitle(string $title): void { $this->title = $title; }
     public function setDescription(string $description): void { $this->description = $description; }
     public function setThemeColor(string $themeColor): void { $this->themeColor = $themeColor; }
+    public function setImageAlt(string $imageAlt): void { $this->imageAlt = $imageAlt; }
+
+    public function setImageId(?int $imageId): void
+    {
+        $this->imageId = ($imageId === null || $imageId <= 0) ? null : $imageId;
+    }
 
     /**
      * Accepts an array (from the JSON file) or a JSON-encoded string (from the

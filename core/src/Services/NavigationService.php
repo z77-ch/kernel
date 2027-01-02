@@ -5,6 +5,7 @@ namespace Z77\Core\Services;
 use Z77\Core\Libraries\CacheManager;
 use Z77\Shared\Entities\MetaData;
 use Z77\Shared\Entities\Navigation;
+use Z77\Shared\Libraries\Cleaner\StringCleaner;
 use Z77\Shared\Repositories\MetaDataRepository;
 use Z77\Shared\Repositories\NavigationRepository;
 use Z77\Shared\Tree\TreeService;
@@ -298,6 +299,36 @@ class NavigationService
             if ($entry->getRef() !== null) continue; // refs are UI-only, never routing targets
             if ($entry->getCanonicalPath() === $path) return $entry;
         }
+        return null;
+    }
+
+    /**
+     * The start page of a module: the entry its bare address `/<module>` routes to by the module config
+     * (default group, that group's default controller, its default action — the router's own cascade). Null
+     * when the module has no address of its own or its start page no entry.
+     */
+    public function findStartPage(string $moduleKey): ?Navigation
+    {
+        $group = (string) $this->moduleManager->getModuleConfig($moduleKey)?->get('defaultGroup', '');
+        if ($group === '' || !$this->moduleManager->hasGroup($moduleKey, $group)) {
+            return null;
+        }
+        $controller = StringCleaner::cleanAlphaNum($this->moduleManager->getGroupDefaultController($moduleKey, $group));
+        $action     = $this->moduleManager->getDefaultActionForController($moduleKey, $group, $controller)
+            ?? $this->moduleManager->getDefaultAction($moduleKey);
+        $action     = StringCleaner::cleanAlphaNum((string) $action); // as the router reads both names
+
+        foreach ($this->getAll() as $entry) {
+            if ($entry->getRef() === null
+                && $entry->getModule() === $moduleKey
+                && $entry->getGroup() === $group
+                && $entry->getController() === $controller
+                && $entry->getAction() === $action
+            ) {
+                return $entry;
+            }
+        }
+
         return null;
     }
 

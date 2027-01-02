@@ -22,6 +22,7 @@ use Z77\Core\Services\LayoutManager,
     Z77\Shared\Libraries\Convention\Naming,
     Z77\Shared\Security\LocalPath,
     Z77\Core\DI,
+    Z77\Core\Libraries\Seo\PagePreview,
     Z77\Core\Libraries\Seo\SeoLinks,
     Z77\Core\Libraries\Seo\SiteIdentity
 ;
@@ -205,6 +206,14 @@ abstract class AbstractBaseController
             ? $navigationService->findMetaData($navigation->getId(), $language)
             : null;
         $context['site']              = $this->buildSiteIdentity($language);
+        // `previewImage` is the controller's: a page's own picture (PagePreview). Deferred like `seo`.
+        $context['pagePreview']       = new PagePreview(
+            $context['previewImage'] ?? null,
+            $navigation,
+            $language,
+            $this->layoutManager->getLayoutModule(),
+            $context['site'],
+        );
         // A #[Stateless] read (STATELESS-GET-001) renders without a session: no token, no
         // session feedback, no help — the services behind them are not registered there.
         $stateless                    = DI::getRequest()->isStateless();

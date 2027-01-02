@@ -4,14 +4,15 @@ namespace Z77\Core\Libraries\Seo;
 
 /**
  * Who the site is, for the document head: name, author, the Open Graph locale
- * per language and the link-preview image. Read from the module config block
+ * per language and the link-preview image of a page that has none otherwise (the last
+ * fallback of {@see PagePreview}, which the templates print). Read from the module config block
  * `site` of the requested module (a project overrides `<module>Config.inc.php`):
  *
  *   'site' => [
  *       'name'    => 'Client A',                    // og:site_name, <title> fallback
  *       'author'  => 'Client A AG',                // <meta name="author">
  *       'locales' => ['de' => 'de_CH', 'fr' => 'fr_CH'],   // og:locale per language
- *       'image'   => [                             // og:image / twitter:image
+ *       'image'   => [                             // og:image / twitter:image, the last fallback
  *           'path'   => '/assets/frontend/images/og.jpg',  // site-relative or absolute
  *           'width'  => 1200,
  *           'height' => 630,

@@ -2,6 +2,7 @@
 
 namespace Z77\Shared\Validators;
 
+use Z77\Core\Libraries\Seo\PreviewImages;
 use Z77\Persistence\Validation\EntityValidator;
 use Z77\Shared\Entities\MetaData;
 use Z77\Shared\Entities\Navigation;
@@ -14,13 +15,18 @@ class MetaDataValidator extends EntityValidator
      * @param string $rawLdJson the raw application_ld string from the editor textarea
      *        (used to report JSON parse errors — the entity has already swallowed
      *        invalid JSON into an empty array; mirrors ContentValidator::$rawBlocksJson)
+     * @param PreviewImages|null $images the store that judges a changed picture; null = the installation has
+     *        none, and the controller lets no changed id through
+     * @param int|null $storedImageId the picture the record had before this save
      */
     public function __construct(
         MetaData $metaData,
         private ?MetaDataRepository $repo = null,
         private ?NavigationRepository $navRepo = null,
         private bool $isNew = false,
-        private string $rawLdJson = ''
+        private string $rawLdJson = '',
+        private ?PreviewImages $images = null,
+        private ?int $storedImageId = null
     ) {
         parent::__construct($metaData);
     }
@@ -80,6 +86,24 @@ class MetaDataValidator extends EntityValidator
         if (!preg_match('/^#?[0-9a-fA-F]{3,8}$/', $themeColor)) {
             $this->addFieldError('theme_color', 'Theme-Color muss ein Hex-Farbwert sein (z.B. #ffffff)');
         }
+    }
+
+    public function validateImageId(?int $imageId): void
+    {
+        // Optional. A picture already stored is not judged again: what became of it in the store must not
+        // block the save of another field (the read path passes over one it cannot show).
+        if ($imageId === null || $imageId === $this->storedImageId || $this->images === null) {
+            return;
+        }
+        $why = $this->images->refusal($imageId);
+        if ($why !== null) {
+            $this->addFieldError('image_id', $why);
+        }
+    }
+
+    public function validateImageAlt(string $imageAlt): void
+    {
+        $this->validate('image_alt', 'Bildbeschreibung', $imageAlt)->maxLength(200);
     }
 
     public function validateApplicationLd(mixed $applicationLd): void
