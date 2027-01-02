@@ -21,6 +21,7 @@ use Z77\Core\Services\LayoutManager,
     Z77\Core\Exception\LayoutManagerException,
     Z77\Shared\Libraries\Convention\Naming,
     Z77\Shared\Security\LocalPath,
+    Z77\Shared\Seo\PublicPages,
     Z77\Core\DI,
     Z77\Core\Libraries\Seo\PagePreview,
     Z77\Core\Libraries\Seo\SeoLinks,
@@ -214,6 +215,8 @@ abstract class AbstractBaseController
             $this->layoutManager->getLayoutModule(),
             $context['site'],
         );
+        // #[NoIndex] on the running action: the head prints it, the sitemap leaves the page out (SEO-AREA-001).
+        $context['noIndex']           = PublicPages::isNoIndex($this, $this->actionMethod);
         // A #[Stateless] read (STATELESS-GET-001) renders without a session: no token, no
         // session feedback, no help — the services behind them are not registered there.
         $stateless                    = DI::getRequest()->isStateless();

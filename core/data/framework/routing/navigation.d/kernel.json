@@ -26,19 +26,6 @@
         "parent_key": "webseiten"
     },
     {
-        "key": "metadaten",
-        "name": "Metadaten",
-        "module": "backend",
-        "group": "content",
-        "controller": "meta-data",
-        "action": "list",
-        "slot": "",
-        "active": true,
-        "param": "",
-        "sort_key": 1,
-        "parent_key": "webseiten"
-    },
-    {
         "key": "uebersetzungen",
         "name": "Übersetzungen",
         "module": "backend",
@@ -48,8 +35,60 @@
         "slot": "",
         "active": true,
         "param": "",
+        "sort_key": 1,
+        "parent_key": "webseiten"
+    },
+    {
+        "key": "seo",
+        "name": "SEO",
+        "module": "",
+        "group": "",
+        "controller": "",
+        "action": "",
+        "slot": "",
+        "active": true,
+        "param": "",
         "sort_key": 2,
         "parent_key": "webseiten"
+    },
+    {
+        "key": "metadaten",
+        "name": "Metadaten",
+        "module": "backend",
+        "group": "content",
+        "controller": "meta-data",
+        "action": "list",
+        "slot": "",
+        "active": true,
+        "param": "",
+        "sort_key": 0,
+        "parent_key": "seo"
+    },
+    {
+        "key": "seo-sitemap",
+        "name": "Sitemap",
+        "module": "backend",
+        "group": "seo",
+        "controller": "sitemap",
+        "action": "list",
+        "slot": "",
+        "active": true,
+        "param": "",
+        "sort_key": 1,
+        "parent_key": "seo"
+    },
+    {
+        "key": "seo-check",
+        "name": "Check",
+        "module": "backend",
+        "group": "seo",
+        "controller": "address-check",
+        "action": "list",
+        "slot": "",
+        "active": true,
+        "param": "",
+        "sort_key": 2,
+        "parent_key": "seo"
     },
     {
         "key": "navigation",

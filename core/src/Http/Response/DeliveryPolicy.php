@@ -24,6 +24,9 @@ namespace Z77\Core\Http\Response;
  * type: attachment, and the sandbox if a browser renders it all the same. The active check
  * comes before `video/*` and `audio/*`: a browser renders any `*+xml` as a document.
  *
+ * One named exception beside it: {@see \Z77\Shared\Seo\SitemapResponse}, whose XML the framework
+ * writes itself from addresses and which accepts no bytes from a caller.
+ *
  * These headers go out before the status is decided, so 200, 206, 304 and 416 all carry them.
  */
 final class DeliveryPolicy

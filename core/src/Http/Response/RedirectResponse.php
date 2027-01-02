@@ -18,6 +18,7 @@ namespace Z77\Core\Http\Response;
 class RedirectResponse implements ResponseInterface
 {
     private bool $noStore = false;
+    private ?int $maxAge = null;
 
     public function __construct(
         private string $url,
@@ -34,12 +35,24 @@ class RedirectResponse implements ResponseInterface
         return $this;
     }
 
+    /**
+     * How long a browser may keep a permanent redirect without asking again. Without it a 301 is kept as
+     * long as the browser likes, and a changed target never reaches a returning visitor.
+     */
+    public function maxAge(int $seconds): self
+    {
+        $this->maxAge = $seconds;
+        return $this;
+    }
+
     public function send(): void
     {
         http_response_code($this->status);
         header('Location: ' . $this->url);
         if ($this->noStore) {
             header('Cache-Control: no-store');
+        } elseif ($this->maxAge !== null) {
+            header('Cache-Control: max-age=' . $this->maxAge);
         }
     }
 }

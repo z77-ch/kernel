@@ -55,6 +55,13 @@ return [
             'subject'  => 'Besuchsstatistik',
             'template' => ['emails/statsReport', 'Z77\\Shared'],
         ],
+        // Addresses that newly need a decision (SEO › Check, daily job `seo-refresh`, docs/topics/metadata.md).
+        // No recipient: no mail. A project with its own emailConfig copies this entry.
+        'seoCheck' => [
+            'to'       => '',
+            'subject'  => 'Adressen ohne Ziel',
+            'template' => ['emails/seoCheck', 'Z77\\Shared'],
+        ],
         // Who is told when the backend refuses every 2FA code because its counters cannot be
         // written (login.md «code refused»). 'recipientsOnly': AlertService writes this mail itself,
         // so it has no template, and the backend offers the recipients alone ('note' says what the

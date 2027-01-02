@@ -3,17 +3,25 @@ namespace Z77\Core\Exception;
 
 use Z77\Core\DI;
 use Z77\Core\Http\RequestMode;
+use Z77\Core\Http\Response\RedirectResponse;
 use Z77\Core\Http\Response\SecurityHeaders;
 use Z77\Shared\Alert\ErrorAlarm;
+use Z77\Shared\Seo\AddressRedirect;
 
 class ExceptionHandler
 {
     /** The status of the answer being built by {@see handle()}; a fatal while rendering it keeps it. */
     private static ?int $answering = null;
 
+    /** A changed decision reaches a returning visitor within a day. */
+    private const REDIRECT_MAX_AGE = 86400;
+
     /**
      * Answers a request that ends without a page (routing.md «error pages»): 404 for an unknown
      * address, file or entry, 400 for an invalid route. Exits.
+     *
+     * The ONE exception (SEO-AREA-001, ADR-005 addendum): an old address a person gave a target under
+     * «SEO › Check» answers 301 ({@see decidedRedirect()}).
      *
      * Who gets what:
      *   - stateless route (/api)  → the API error envelope, always
@@ -36,6 +44,13 @@ class ExceptionHandler
             $statusCode = 404;
         } elseif ($e instanceof InvalidRouteException) {
             $statusCode = 400;
+        }
+
+        $redirect = $statusCode === 500 ? null : self::decidedRedirect();
+        if ($redirect !== null) {
+            self::dropOutput();
+            $redirect->send();
+            exit;
         }
 
         self::$answering = $statusCode;
@@ -83,6 +98,27 @@ class ExceptionHandler
             $display ? $e : null
         );
         exit;
+    }
+
+    /**
+     * The redirect of a decided address, for a person's or a crawler's GET or HEAD only. Whatever goes
+     * wrong here leaves the error answer as it was.
+     */
+    private static function decidedRedirect(): ?RedirectResponse
+    {
+        try {
+            $request = DI::getRequest();
+            if (!$request->isReadMethod() || $request->getMode() !== RequestMode::Page || $request->isStateless()) {
+                return null;
+            }
+            $target = AddressRedirect::targetOf($request->getRawRequestUri());
+
+            return $target === null ? null : (new RedirectResponse($target, 301))->maxAge(self::REDIRECT_MAX_AGE);
+        } catch (\Throwable $failure) {
+            error_log('ExceptionHandler: no redirect looked up: ' . $failure->getMessage());
+
+            return null;
+        }
     }
 
     /**
@@ -253,6 +289,10 @@ class ExceptionHandler
         $error = error_get_last();
         if ($error === null || !in_array($error['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR], true)) {
             return;
+        }
+        if (str_starts_with($error['message'], 'Allowed memory size')) {
+            // What is left when the limit is hit is chance; alarm and plain page need some of their own.
+            ini_set('memory_limit', (string) (memory_get_usage(true) + 8 * 1024 * 1024));
         }
         self::markFailed();
         self::tellOperator(static fn() => ErrorAlarm::raiseFatal($error));

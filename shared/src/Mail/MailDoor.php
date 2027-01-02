@@ -2,7 +2,7 @@
 
 namespace Z77\Shared\Mail;
 
-use Z77\Core\DI;
+use Z77\Shared\Site\LiveDoor;
 
 /**
  * Which door a mail is queued through — production or not (ADR-062 decision 12, «the door is the
@@ -11,16 +11,8 @@ use Z77\Core\DI;
  * on `next` is sent by `current`'s job. So the decision is taken at QUEUE time, from where the
  * request came in, and stamped on the outbox row — never at send time.
  *
- * NON-PRODUCTION is:
- *
- *   - an HTTP request whose host differs from the host of `CANONICAL_BASE_URL` (lower-cased, a
- *     leading `www.` ignored on both sides; a port counts as part of the host);
- *   - an HTTP request while `CANONICAL_BASE_URL` is empty — fail-closed: an installation that does
- *     not know its own origin cannot tell its doors apart;
- *   - DEBUG on (release-local `var/state/debug.flag`), HTTP or CLI.
- *
- * The CLI (the job runner, a console command) is production unless DEBUG is on: it has no host,
- * and the cron runs only through `current`.
+ * Production is the live door, {@see LiveDoor}: the host of `CANONICAL_BASE_URL`, or the CLI; DEBUG
+ * on and an installation without a canonical URL are not. The rule stands there, once.
  *
  * A non-production door sends every OUTBOX mail to `redirectAllTo` of the shared
  * `config/client/mail.inc.php` ('' = not set: the outbox refuses to queue there). The Host header is the
@@ -33,38 +25,29 @@ use Z77\Core\DI;
  */
 final class MailDoor
 {
+    private LiveDoor $door;
+
     public function __construct(
-        private string $canonicalBaseUrl,
-        private ?string $requestHost,
-        private bool $debug,
+        string $canonicalBaseUrl,
+        ?string $requestHost,
+        bool $debug,
         private string $redirectAllTo = '',
     ) {
+        $this->door = new LiveDoor($canonicalBaseUrl, $requestHost, $debug);
     }
 
-    /** The door of THIS process: the constants Bootstrap defines, the request's host, the mail config. */
+    /** The door of THIS process, and the mail config's `redirectAllTo`. */
     public static function current(): self
     {
-        $cli = PHP_SAPI === 'cli';
+        $mail       = new self('', null, false, trim((string) MailConfig::load()->get('redirectAllTo', '')));
+        $mail->door = LiveDoor::current();
 
-        return new self(
-            defined('CANONICAL_BASE_URL') ? (string) CANONICAL_BASE_URL : '',
-            $cli ? null : DI::getRequest()->getHost(),
-            defined('DEBUG') && DEBUG,
-            trim((string) MailConfig::load()->get('redirectAllTo', '')),
-        );
+        return $mail;
     }
 
     public function isProduction(): bool
     {
-        if ($this->debug) {
-            return false;
-        }
-        if ($this->requestHost === null) {
-            return true;    // the CLI: no host, the cron runs only through `current`
-        }
-        $canonical = $this->canonicalHost();
-
-        return $canonical !== '' && self::withoutWww($this->requestHost) === self::withoutWww($canonical);
+        return $this->door->isLive();
     }
 
     /** The address every outbox mail goes to on a non-production door; '' when not configured. */
@@ -76,19 +59,6 @@ final class MailDoor
     /** The host (and port, when one is configured) of `CANONICAL_BASE_URL`, lower-cased; '' when unset. */
     public function canonicalHost(): string
     {
-        $host = (string) parse_url($this->canonicalBaseUrl, PHP_URL_HOST);
-        if ($host === '') {
-            return '';
-        }
-        $port = parse_url($this->canonicalBaseUrl, PHP_URL_PORT);
-
-        return strtolower($host) . (is_int($port) ? ':' . $port : '');
-    }
-
-    private static function withoutWww(string $host): string
-    {
-        $host = strtolower(trim($host));
-
-        return str_starts_with($host, 'www.') ? substr($host, 4) : $host;
+        return $this->door->canonicalHost();
     }
 }
